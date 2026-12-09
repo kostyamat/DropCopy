@@ -1,0 +1,299 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using DropCopy.Core;
+
+// End-to-end tests of the copy engine against real robocopy, in a scratch folder.
+// Damaged sectors are imitated with byte-range locks: a read of a locked range fails just like a bad block.
+// Usage: DropCopy.Tests.exe <scratch folder>
+internal static class Program
+{
+    private static string _root;
+    private static int _failed, _passed;
+
+    private static int Main(string[] args)
+    {
+        _root = Path.Combine(args.Length > 0 ? args[0] : Path.GetTempPath(), "dropcopy-tests-" + DateTime.Now.ToString("HHmmss"));
+        Directory.CreateDirectory(_root);
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        Console.WriteLine("Scratch: " + _root);
+
+        Run("copy, skip bad files", CopySkip);
+        Run("rescue a file with a bad range", Rescue);
+        Run("retry only the failed files", RetryOnly);
+        Run("move with hash check", MoveWithHash);
+        Run("live progress, pause and cancel on a big file", PauseAndCancel);
+        Run("FFmpeg repairs a rescued video", RepairVideo);
+        Run("drive-root names and argument quoting", Naming);
+        Run("interface languages", Languages);
+
+        Console.WriteLine();
+        Console.WriteLine($"=== {_passed} passed, {_failed} failed ===");
+        if (_failed == 0)
+        {
+            // the scratch folder is ours alone and holds only test data; kept when something failed, for a look
+            try { Directory.Delete(_root, true); Console.WriteLine("scratch removed"); } catch (Exception ex) { Console.WriteLine("scratch not removed: " + ex.Message); }
+        }
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static void Run(string name, Action test)
+    {
+        Console.WriteLine();
+        Console.WriteLine("── " + name);
+        var sw = Stopwatch.StartNew();
+        try { test(); Console.WriteLine($"   OK ({sw.Elapsed.TotalSeconds:0.0} s)"); _passed++; }
+        catch (Exception ex) { Console.WriteLine("   FAILED: " + ex.Message); _failed++; }
+    }
+
+    private static void Check(bool cond, string what)
+    {
+        if (!cond) throw new Exception(what);
+        Console.WriteLine("   ✓ " + what);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static string NewDir(string name)
+    {
+        string d = Path.Combine(_root, name);
+        Directory.CreateDirectory(d);
+        return d;
+    }
+
+    private static void MakeFile(string path, long size, int seed)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        var rnd = new Random(seed);
+        var buf = new byte[1 << 20];
+        using (var fs = File.Create(path))
+            for (long left = size; left > 0; left -= buf.Length)
+            {
+                rnd.NextBytes(buf);
+                fs.Write(buf, 0, (int)Math.Min(buf.Length, left));
+            }
+        File.SetLastWriteTimeUtc(path, new DateTime(2024, 5, 17, 10, 30, 0, DateTimeKind.Utc));
+    }
+
+    private static bool SameBytes(string a, string b)
+    {
+        var x = File.ReadAllBytes(a); var y = File.ReadAllBytes(b);
+        return x.Length == y.Length && x.SequenceEqual(y);
+    }
+
+    private static string SampleTree(string name)
+    {
+        string src = NewDir(name);
+        MakeFile(Path.Combine(src, "a.bin"), 3 << 20, 1);
+        MakeFile(Path.Combine(src, "sub ї", "фото.jpg"), 200_000, 2);
+        MakeFile(Path.Combine(src, "deep", "x", "y", "z.txt"), 12_345, 3);
+        MakeFile(Path.Combine(src, "locked.bin"), 100_000, 4);
+        MakeFile(Path.Combine(src, "bad.bin"), 5 << 20, 5);
+        Directory.CreateDirectory(Path.Combine(src, "emptyDir"));
+        return src;
+    }
+
+    private static JobReport RunJob(string src, string dst, JobOptions o, ProgressState p = null, CancellationToken ct = default, Func<bool> paused = null, IList<FileEntry> retry = null)
+    {
+        p = p ?? new ProgressState();
+        var item = new SourceItem { Path = src, TargetName = Scanner.TargetNameFor(src) };
+        var report = new JobEngine(o, p, ct, paused ?? (() => false)).Run(new[] { item }, dst, retry);
+        foreach (var f in report.Files)
+            Console.WriteLine($"     {ReportWriter.StatusName(f.Status),-24} {f.RelativePath}  {(f.ErrorCode != 0 ? "code " + f.ErrorCode : "")} {f.Note}");
+        if (report.FatalError != null) Console.WriteLine("     fatal: " + report.FatalError);
+        return report;
+    }
+
+    private static FileEntry F(JobReport r, string name) => r.Files.Single(f => f.RelativePath.EndsWith(name));
+
+    private const long BadOffset = (1 << 20) + 4096;
+    private const int BadLength = 8192;
+
+    // ------------------------------------------------------------------ tests
+
+    private static void CopySkip()
+    {
+        string src = SampleTree("skip-src");
+        string dst = NewDir("skip-dst");
+        string target = Path.Combine(dst, "skip-src");
+        // an identical copy of a.bin is already there
+        Directory.CreateDirectory(target);
+        File.Copy(Path.Combine(src, "a.bin"), Path.Combine(target, "a.bin"));
+
+        using (File.Open(Path.Combine(src, "locked.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (var bad = new FileStream(Path.Combine(src, "bad.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            bad.Lock(BadOffset, BadLength);
+            var r = RunJob(src, dst, new JobOptions { BadMode = BadFileMode.Skip, Threads = 4 });
+            Check(F(r, "a.bin").Status == FileStatus.AlreadyThere, "identical file already at the target is not copied again");
+            Check(F(r, "фото.jpg").Status == FileStatus.Copied && SameBytes(Path.Combine(src, "sub ї", "фото.jpg"), Path.Combine(target, "sub ї", "фото.jpg")), "Cyrillic names copied byte for byte");
+            Check(F(r, "z.txt").Status == FileStatus.Copied, "deep folders copied");
+            Check(F(r, "locked.bin").Status == FileStatus.Failed && F(r, "locked.bin").ErrorCode == 32, "file in use: failed with code 32");
+            Check(F(r, "bad.bin").Status == FileStatus.Failed && F(r, "bad.bin").ErrorCode == 33, "unreadable range: failed with code 33");
+            Check(!File.Exists(Path.Combine(target, "bad.bin")), "no half-written copy of the unreadable file is left");
+            Check(Directory.Exists(Path.Combine(target, "emptyDir")), "empty folders are created too");
+            Check(File.GetLastWriteTimeUtc(Path.Combine(target, "deep", "x", "y", "z.txt")) == File.GetLastWriteTimeUtc(Path.Combine(src, "deep", "x", "y", "z.txt")), "file dates kept");
+        }
+    }
+
+    private static JobReport _rescueReport;
+    private static string _rescueSrc, _rescueDst;
+
+    private static void Rescue()
+    {
+        _rescueSrc = SampleTree("rescue-src");
+        _rescueDst = NewDir("rescue-dst");
+        string target = Path.Combine(_rescueDst, "rescue-src");
+        using (File.Open(Path.Combine(_rescueSrc, "locked.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (var bad = new FileStream(Path.Combine(_rescueSrc, "bad.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            bad.Lock(BadOffset, BadLength);
+            _rescueReport = RunJob(_rescueSrc, _rescueDst, new JobOptions { BadMode = BadFileMode.Rescue, Retries = 1, Threads = 4 });
+        }
+        var e = F(_rescueReport, "bad.bin");
+        Check(e.Status == FileStatus.Rescued, "damaged file is rescued");
+        Check(e.UnreadableBytes == BadLength && e.BadRanges.Count == 1 && e.BadRanges[0].Key == BadOffset, $"exactly the bad {BadLength} bytes at {BadOffset} are zeros (got {e.UnreadableBytes})");
+        var orig = File.ReadAllBytes(Path.Combine(_rescueSrc, "bad.bin"));
+        var copy = File.ReadAllBytes(Path.Combine(target, "bad.bin"));
+        bool restSame = orig.Length == copy.Length;
+        for (long i = 0; i < orig.Length && restSame; i++)
+        {
+            bool inBad = i >= BadOffset && i < BadOffset + BadLength;
+            if (inBad ? copy[i] != 0 : copy[i] != orig[i]) restSame = false;
+        }
+        Check(restSame, "everything outside the bad range is identical");
+        Check(File.GetLastWriteTimeUtc(Path.Combine(target, "bad.bin")) == File.GetLastWriteTimeUtc(Path.Combine(_rescueSrc, "bad.bin")), "rescued copy keeps the original date");
+        Check(F(_rescueReport, "locked.bin").Status == FileStatus.Failed, "a file in use is not 'rescued' as zeros");
+        Check(!Directory.GetFiles(target, "*.dropcopy-part", SearchOption.AllDirectories).Any(), "no temporary files left");
+    }
+
+    private static void RetryOnly()
+    {
+        var failed = _rescueReport.Files.Where(f => f.Status == FileStatus.Failed).ToList();
+        Check(failed.Count == 1, "one file left to retry (the one in use)");
+        var p = new ProgressState();
+        var r = new JobEngine(new JobOptions { BadMode = BadFileMode.Skip }, p, default, () => false)
+            .Run(_rescueReport.Sources, _rescueDst, failed);
+        Check(r.Files.Count == 1 && r.Files[0].Status == FileStatus.Copied, "after the file is released, the retry copies it");
+        Check(SameBytes(Path.Combine(_rescueSrc, "locked.bin"), Path.Combine(_rescueDst, "rescue-src", "locked.bin")), "retried copy is identical");
+    }
+
+    private static void MoveWithHash()
+    {
+        string src = SampleTree("move-src");
+        string dst = NewDir("move-dst");
+        string target = Path.Combine(dst, "move-src");
+        var originals = Directory.GetFiles(src, "*", SearchOption.AllDirectories).ToDictionary(f => f.Substring(src.Length), File.ReadAllBytes);
+        JobReport r;
+        using (var bad = new FileStream(Path.Combine(src, "bad.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            bad.Lock(BadOffset, BadLength);
+            r = RunJob(src, dst, new JobOptions { Mode = CopyMode.Move, BadMode = BadFileMode.Rescue, VerifyHash = true, Retries = 0 });
+        }
+        Check(F(r, "bad.bin").Status == FileStatus.Rescued && File.Exists(Path.Combine(src, "bad.bin")), "rescued file stays on the source");
+        Check(!File.Exists(Path.Combine(src, "a.bin")) && !File.Exists(Path.Combine(src, "sub ї", "фото.jpg")), "verified files are gone from the source");
+        Check(!Directory.Exists(Path.Combine(src, "deep")) && !Directory.Exists(Path.Combine(src, "emptyDir")), "folders that became empty are removed");
+        Check(Directory.Exists(src), "source folder stays because the rescued file is still in it");
+        foreach (var kv in originals.Where(k => !k.Key.EndsWith("bad.bin")))
+            Check(File.ReadAllBytes(target + kv.Key).SequenceEqual(kv.Value), "moved intact: " + kv.Key.TrimStart('\\'));
+    }
+
+    private static void PauseAndCancel()
+    {
+        string src = NewDir("big-src");
+        MakeFile(Path.Combine(src, "big.bin"), 1500L << 20, 9);
+        string dst = NewDir("big-dst");
+        var p = new ProgressState();
+        var cts = new CancellationTokenSource();
+        bool paused = false;
+        var samples = new List<long>();
+        var task = Task.Run(() => RunJob(src, dst, new JobOptions { Threads = 1 }, p, cts.Token, () => paused));
+
+        while (p.Phase != Phase.Copy || p.DoneBytes == 0) Thread.Sleep(20);
+        Thread.Sleep(200);
+        long mid = p.DoneBytes;
+        Check(mid > 0 && mid < p.TotalBytes, $"progress moves inside one file: {Fmt.Bytes(mid)} of {Fmt.Bytes(p.TotalBytes)}");
+
+        paused = true;
+        Thread.Sleep(600);
+        long a = p.DoneBytes;
+        Thread.Sleep(1000);
+        long b = p.DoneBytes;
+        Check(a == b, $"pause freezes robocopy ({Fmt.Bytes(a)} → {Fmt.Bytes(b)})");
+        paused = false;
+        Thread.Sleep(300);
+        cts.Cancel();
+        var r = task.Result;
+        Check(r.Cancelled, "cancel stops the job and returns a report");
+        Check(F(r, "big.bin").Status != FileStatus.Copied, "the unfinished file is not reported as copied");
+    }
+
+    private static void RepairVideo()
+    {
+        string ff = Ffmpeg.Find();
+        if (ff == null) throw new Exception("ffmpeg.exe not found next to the tests");
+        string src = NewDir("video-src");
+        string video = Path.Combine(src, "clip.mp4");
+        var mk = Process.Start(new ProcessStartInfo(ff, $"-hide_banner -v error -y -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 20 -c:v libx264 -g 25 -pix_fmt yuv420p -c:a aac -movflags +faststart \"{video}\"") { UseShellExecute = false, CreateNoWindow = true });
+        mk.WaitForExit();
+        Check(mk.ExitCode == 0 && File.Exists(video), "test clip made");
+        long size = new FileInfo(video).Length;
+        long badAt = size / 2 / 4096 * 4096;
+
+        string dst = NewDir("video-dst");
+        JobReport r;
+        using (var bad = new FileStream(video, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            bad.Lock(badAt, 64 * 1024);
+            r = RunJob(src, dst, new JobOptions { BadMode = BadFileMode.Rescue, Retries = 0, RepairMedia = true });
+        }
+        var e = F(r, "clip.mp4");
+        Check(e.Status == FileStatus.Rescued, "clip rescued with zeros");
+        Check(e.RepairedCopy != null && File.Exists(e.RepairedCopy), "FFmpeg wrote clip.repaired.mp4");
+        var check = Process.Start(new ProcessStartInfo(ff, $"-v error -i \"{e.RepairedCopy}\" -f null -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true });
+        string errs = check.StandardError.ReadToEnd();
+        check.WaitForExit();
+        Check(check.ExitCode == 0, "repaired clip decodes to the end" + (errs.Length > 0 ? $" (warnings: {errs.Split('\n').Length})" : ""));
+    }
+
+    private static void Languages()
+    {
+        var names = Loc.Names();
+        Console.WriteLine("     " + string.Join(", ", names.Select(n => n.Key + "=" + n.Value)));
+        foreach (var code in new[] { "en", "uk", "es", "ru", "de" })
+            Check(names.Any(n => n.Key == code), "language available: " + code);
+
+        Loc.Load("uk");
+        Check(Fmt.Files(1) == "1 файл" && Fmt.Files(3) == "3 файли" && Fmt.Files(11) == "11 файлів" && Fmt.Files(21) == "21 файл",
+            $"Ukrainian plurals: {Fmt.Files(1)}, {Fmt.Files(3)}, {Fmt.Files(11)}, {Fmt.Files(21)}");
+        Check(Fmt.Bytes(1536L << 20).EndsWith("ГБ") && Fmt.Bytes(1536L << 20).Contains(","), "Ukrainian size: " + Fmt.Bytes(1536L << 20));
+        Loc.Load("ru");
+        Check(Fmt.Files(2) == "2 файла" && Fmt.Files(5) == "5 файлов", $"Russian plurals: {Fmt.Files(2)}, {Fmt.Files(5)}");
+        Loc.Load("es");
+        Check(Fmt.Files(1) == "1 archivo" && Fmt.Files(2) == "2 archivos" && Fmt.Bytes(1536L << 20) == "1,50 GB", $"Spanish: {Fmt.Files(2)}, {Fmt.Bytes(1536L << 20)}");
+        Check(ErrorCodes.Describe(23) == "bloque dañado (error CRC)", "Spanish error text: " + ErrorCodes.Describe(23));
+        Loc.Load("de");
+        Check(ReportWriter.StatusName(FileStatus.Rescued) == "teilweise gerettet", "German status: " + ReportWriter.StatusName(FileStatus.Rescued));
+        Loc.Load("en");
+        Check(Fmt.Files(1) == "1 file" && Fmt.Files(1234) == "1,234 files" && Fmt.Bytes(1536L << 20) == "1.50 GB", $"English: {Fmt.Files(1234)}, {Fmt.Bytes(1536L << 20)}");
+        Check(Loc.F("Dur.MS", 3, 7) == "3 min 07 s", "durations keep their format: " + Loc.F("Dur.MS", 3, 7));
+        Loc.Load("xx");
+        Check(Loc.Language == "en", "unknown language falls back to English");
+    }
+
+    private static void Naming()
+    {
+        Check(RobocopyRunner.Quote(@"C:\") == "\"C:\\\\\"", "trailing backslash is doubled before the quote");
+        string t = Scanner.TargetNameFor(@"C:\");
+        Check(t.Contains("C"), "drive root gets a folder name: " + t);
+        Check(Scanner.TargetNameFor(@"C:\Users\") == "Users", "folder name without trailing slash");
+        var u = new CopyUnit { SourceDir = @"E:\DCIM", TargetDir = @"D:\Фото\DCIM" };
+        string args = RobocopyRunner.BuildArguments(u, new JobOptions { ExcludeFiles = "*.tmp \"Thumbs.db\"" }, 0, @"C:\t\log.txt");
+        Console.WriteLine("     " + args);
+        Check(args.Contains("/XF \"*.tmp\" \"Thumbs.db\"") && args.Contains("/XD") && args.Contains("/MT:8") && args.Contains("/R:0"), "options become robocopy switches");
+    }
+}

@@ -1,0 +1,499 @@
+<Window x:Class="DropCopy.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DropCopy" Width="880" Height="820" MinWidth="720" MinHeight="600"
+        WindowStartupLocation="CenterScreen" Icon="Assets/DropCopy.ico"
+        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}"
+        FontFamily="{StaticResource UiFont}" FontSize="13.5"
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        AllowDrop="True">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- header -->
+        <Grid Margin="24,16,20,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border Width="36" Height="36" CornerRadius="9" Background="{DynamicResource AccentBrush}" Margin="0,0,12,0">
+                <TextBlock Text="&#xE8DE;" Style="{StaticResource Icon}" FontSize="18" Foreground="White" HorizontalAlignment="Center" />
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="DropCopy" FontSize="18" FontWeight="SemiBold" />
+                <TextBlock x:Name="HeaderSub" Text="{DynamicResource L.App.Subtitle}" Style="{StaticResource Sub}" FontSize="12" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="LangBtn" Style="{StaticResource Ghost}" ToolTip="{DynamicResource L.Hdr.LanguageTip}" Margin="0,0,4,0">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE774;" Style="{StaticResource Icon}" Margin="0,0,7,0" />
+                    <TextBlock Text="{DynamicResource L.Lang.Name}" />
+                </StackPanel>
+            </Button>
+            <Popup x:Name="LangPopup" PlacementTarget="{Binding ElementName=LangBtn}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
+                        CornerRadius="8" Padding="4" Margin="0,4,0,0" MinWidth="160">
+                    <ItemsControl x:Name="LangList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource Ghost}" HorizontalContentAlignment="Left" HorizontalAlignment="Stretch"
+                                        Tag="{Binding Key}" Click="Lang_Click" Padding="10,6">
+                                    <TextBlock Text="{Binding Value}" />
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </Popup>
+            <Button x:Name="CheckUpdatesBtn" Style="{StaticResource Ghost}" ToolTip="{DynamicResource L.Hdr.UpdatesTip}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE895;" Style="{StaticResource Icon}" Margin="0,0,7,0" />
+                    <TextBlock Text="{DynamicResource L.Hdr.Updates}" />
+                </StackPanel>
+            </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- update offer: shown only when something newer exists -->
+        <Border x:Name="UpdateBanner" Grid.Row="1" Style="{StaticResource Card}" Margin="24,0,24,8" Visibility="Collapsed"
+                BorderBrush="{DynamicResource AccentBrush}" Background="{DynamicResource AccentSoftBrush}" Padding="14,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" FontSize="16" Margin="0,0,12,0" Foreground="{DynamicResource AccentBrush}" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="UpdateText" TextWrapping="Wrap" />
+                    <ProgressBar x:Name="UpdateProgress" Height="6" Margin="0,6,12,0" Visibility="Collapsed" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="UpdateNowBtn" Content="{DynamicResource L.Common.Update}" Style="{StaticResource Primary}" Padding="16,6" FontSize="13" Margin="0,0,8,0" />
+                    <Button x:Name="UpdateLaterBtn" Content="{DynamicResource L.Common.Later}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ============================== SETUP ============================== -->
+        <ScrollViewer x:Name="SetupView" Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="24,4,24,8">
+            <StackPanel>
+
+                <!-- what -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <Grid>
+                            <TextBlock Text="{DynamicResource L.Src.Title}" Style="{StaticResource CardTitle}" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,0,0">
+                                <Button x:Name="AddFolderBtn" Style="{StaticResource Ghost}" ToolTip="{DynamicResource L.Src.AddFolderTip}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource L.Src.AddFolder}" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="AddFilesBtn" Style="{StaticResource Ghost}" ToolTip="{DynamicResource L.Src.AddFilesTip}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource L.Src.AddFiles}" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                        <Grid x:Name="DropZone" MinHeight="92">
+                            <Rectangle x:Name="DropFrame" RadiusX="8" RadiusY="8" StrokeThickness="1.5" StrokeDashArray="5 4"
+                                       Stroke="{DynamicResource TrackBrush}" Fill="{DynamicResource FieldBrush}" />
+                            <StackPanel x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,16">
+                                <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" FontSize="26" HorizontalAlignment="Center" Foreground="{DynamicResource SubBrush}" />
+                                <TextBlock Text="{DynamicResource L.Src.DropHere}" FontSize="14" Margin="0,8,0,2" HorizontalAlignment="Center" />
+                                <TextBlock Text="{DynamicResource L.Src.DropHereSub}" Style="{StaticResource Sub}" HorizontalAlignment="Center" />
+                            </StackPanel>
+                            <ItemsControl x:Name="SourcesList" Margin="6">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{DynamicResource CardBrush}" CornerRadius="7" Padding="12,8" Margin="0,0,0,4"
+                                                BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="20" Margin="0,0,12,0"
+                                                           Foreground="{DynamicResource AccentBrush}" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Location}" Style="{StaticResource Sub}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="12,0">
+                                                    <TextBlock Text="{Binding SizeText}" HorizontalAlignment="Right" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding FilesText}" Style="{StaticResource Sub}" FontSize="12" HorizontalAlignment="Right" />
+                                                </StackPanel>
+                                                <Button Grid.Column="3" Style="{StaticResource Ghost}" Tag="{Binding}" Click="RemoveSource_Click" ToolTip="{DynamicResource L.Src.RemoveTip}">
+                                                    <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="11" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- where -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource L.Dst.Title}" Style="{StaticResource CardTitle}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="DestBox" FontSize="14" />
+                            <Button x:Name="BrowseBtn" Grid.Column="1" Margin="8,0,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE838;" Style="{StaticResource Icon}" Margin="0,0,7,0" />
+                                    <TextBlock Text="{DynamicResource L.Dst.Browse}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <ItemsControl x:Name="DestChips" Margin="0,10,0,0">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource Chip}" Tag="{Binding Path}" Click="DestChip_Click" ToolTip="{Binding Path}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,6,0" Foreground="{DynamicResource SubBrush}" />
+                                            <TextBlock Text="{Binding Label}" />
+                                            <TextBlock Text="{Binding Sub}" Foreground="{DynamicResource SubBrush}" Margin="6,0,0,0" FontSize="12" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="DestInfo" Style="{StaticResource Sub}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- how -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource L.Mode.Title}" Style="{StaticResource CardTitle}" />
+                        <WrapPanel>
+                            <RadioButton x:Name="CopyRadio" GroupName="mode" Style="{StaticResource Option}" IsChecked="True" MinWidth="220">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="18" Margin="0,0,10,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Mode.Copy}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Mode.CopySub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="MoveRadio" GroupName="mode" Style="{StaticResource Option}" MinWidth="220">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8DE;" Style="{StaticResource Icon}" FontSize="18" Margin="0,0,10,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Mode.Move}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Mode.MoveSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </RadioButton>
+                        </WrapPanel>
+                        <Border x:Name="MoveNote" Visibility="Collapsed" Background="{DynamicResource FieldBrush}" CornerRadius="7" Padding="12,8" Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource Sub}" Text="{DynamicResource L.Mode.MoveNote}" />
+                        </Border>
+
+                        <TextBlock Text="{DynamicResource L.Bad.Title}" FontWeight="SemiBold" Margin="0,8,0,8" />
+                        <WrapPanel>
+                            <RadioButton x:Name="SkipRadio" GroupName="bad" Style="{StaticResource Option}" IsChecked="True">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource L.Bad.Skip}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource L.Bad.SkipSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="RetryRadio" GroupName="bad" Style="{StaticResource Option}">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource L.Bad.Retry}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource L.Bad.RetrySub}" Style="{StaticResource Sub}" FontSize="12" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="RescueRadio" GroupName="bad" Style="{StaticResource Option}">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource L.Bad.Rescue}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource L.Bad.RescueSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                </StackPanel>
+                            </RadioButton>
+                        </WrapPanel>
+                        <StackPanel x:Name="RetriesRow" Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock x:Name="RetriesLabel" Text="" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button x:Name="RetriesMinus" Content="−" Padding="10,3" />
+                            <TextBlock x:Name="RetriesText" Text="3" Width="34" TextAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
+                            <Button x:Name="RetriesPlus" Content="+" Padding="10,3" />
+                        </StackPanel>
+                        <StackPanel x:Name="RepairRow">
+                            <CheckBox x:Name="RepairMediaCheck" Content="{DynamicResource L.Bad.Repair}" />
+                            <TextBlock x:Name="FfmpegStatus" Style="{StaticResource Sub}" FontSize="12" Margin="27,0,0,0" />
+                        </StackPanel>
+
+                        <TextBlock Text="{DynamicResource L.Verify.Title}" FontWeight="SemiBold" Margin="0,14,0,4" />
+                        <TextBlock Text="{DynamicResource L.Verify.Always}" Style="{StaticResource Sub}" Margin="0,0,0,4" />
+                        <CheckBox x:Name="HashCheck" Content="{DynamicResource L.Verify.Hash}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- robocopy settings -->
+                <Border Style="{StaticResource Card}">
+                    <Expander x:Name="AdvancedExpander">
+                        <Expander.Header>
+                            <TextBlock Text="{DynamicResource L.Adv.Title}" FontSize="15" FontWeight="SemiBold" />
+                        </Expander.Header>
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+                                <StackPanel Margin="0,0,24,8">
+                                    <TextBlock Text="{DynamicResource L.Adv.Threads}" />
+                                    <TextBlock Text="{DynamicResource L.Adv.ThreadsSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="ThreadsMinus" Content="−" Padding="10,3" />
+                                    <TextBlock x:Name="ThreadsText" Text="8" Width="34" TextAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                    <Button x:Name="ThreadsPlus" Content="+" Padding="10,3" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="1" Margin="0,0,24,8">
+                                    <TextBlock Text="{DynamicResource L.Adv.Wait}" />
+                                    <TextBlock Text="{DynamicResource L.Adv.WaitSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="WaitMinus" Content="−" Padding="10,3" />
+                                    <TextBlock x:Name="WaitText" Text="1" Width="34" TextAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                    <Button x:Name="WaitPlus" Content="+" Padding="10,3" />
+                                </StackPanel>
+                            </Grid>
+                            <CheckBox x:Name="AttrCheck" Content="{DynamicResource L.Adv.Attr}" />
+                            <CheckBox x:Name="JunctionCheck" Content="{DynamicResource L.Adv.Junctions}" />
+                            <CheckBox x:Name="UnbufferedCheck" Content="{DynamicResource L.Adv.Unbuffered}" />
+                            <CheckBox x:Name="EmptyDirsCheck" Content="{DynamicResource L.Adv.EmptyDirs}" />
+
+                            <TextBlock Text="{DynamicResource L.Adv.ExcludeFiles}" Margin="0,10,0,4" />
+                            <TextBox x:Name="ExcludeFilesBox" />
+                            <TextBlock Text="{DynamicResource L.Adv.ExcludeDirs}" Margin="0,10,0,4" />
+                            <TextBox x:Name="ExcludeDirsBox" />
+                            <TextBlock Text="{DynamicResource L.Adv.Extra}" Margin="0,10,0,4" />
+                            <TextBox x:Name="ExtraArgsBox" FontFamily="{StaticResource Mono}" />
+
+                            <TextBlock Text="{DynamicResource L.Adv.Command}" Margin="0,12,0,4" Style="{StaticResource Sub}" />
+                            <TextBox x:Name="CommandPreview" IsReadOnly="True" TextWrapping="Wrap" FontFamily="{StaticResource Mono}" FontSize="12" />
+                        </StackPanel>
+                    </Expander>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ============================== RUN ============================== -->
+        <Grid x:Name="RunView" Grid.Row="2" Margin="24,4,24,8" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Style="{StaticResource Card}" Padding="20,16">
+                <StackPanel>
+                    <ItemsControl x:Name="PhaseSteps" Margin="0,0,0,12">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border CornerRadius="11" Padding="10,3" Margin="0,0,6,4" Background="{Binding Back}">
+                                    <TextBlock Text="{Binding Text}" FontSize="12" Foreground="{Binding Fore}" />
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Grid>
+                        <TextBlock x:Name="PhaseTitle" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Bottom" />
+                        <TextBlock x:Name="PercentText" Text="0 %" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                    </Grid>
+                    <ProgressBar x:Name="MainProgress" Height="12" Margin="0,8,0,14" Maximum="1000" />
+                    <UniformGrid Columns="4">
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock Text="{DynamicResource L.Run.Volume}" Style="{StaticResource Sub}" FontSize="12" />
+                            <TextBlock x:Name="VolumeValue" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock Text="{DynamicResource L.Run.Files}" Style="{StaticResource Sub}" FontSize="12" />
+                            <TextBlock x:Name="FilesValue" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock Text="{DynamicResource L.Run.Speed}" Style="{StaticResource Sub}" FontSize="12" />
+                            <TextBlock x:Name="SpeedValue" FontSize="16" FontWeight="SemiBold" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource L.Run.Left}" Style="{StaticResource Sub}" FontSize="12" />
+                            <TextBlock x:Name="EtaValue" FontSize="16" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </UniformGrid>
+                    <TextBlock Text="{DynamicResource L.Run.Now}" Style="{StaticResource Sub}" FontSize="12" Margin="0,14,0,0" />
+                    <TextBlock x:Name="CurrentName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="CurrentDir" Style="{StaticResource Sub}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <Border x:Name="DetailBox" CornerRadius="7" Padding="10,6" Margin="0,10,0,0" Background="{DynamicResource FieldBrush}" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="DetailIcon" Text="&#xE7BA;" Style="{StaticResource Icon}" Margin="0,0,8,0" Foreground="{DynamicResource WarnBrush}" />
+                            <TextBlock x:Name="DetailText" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="CountersText" Style="{StaticResource Sub}" Margin="0,10,0,0" />
+                </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="{DynamicResource L.Run.Events}" Style="{StaticResource CardTitle}" />
+                    <ListBox x:Name="EventsList" Style="{StaticResource PlainList}" FontFamily="{StaticResource Mono}" FontSize="12">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,1" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- ============================== REPORT ============================== -->
+        <Grid x:Name="ReportView" Grid.Row="2" Margin="24,4,24,8" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Style="{StaticResource Card}" Padding="20,16">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <Border x:Name="ReportBadge" Width="40" Height="40" CornerRadius="20" Margin="0,0,14,0">
+                            <TextBlock x:Name="ReportIcon" Style="{StaticResource Icon}" FontSize="20" Foreground="White" HorizontalAlignment="Center" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="ReportTitle" FontSize="20" FontWeight="SemiBold" />
+                            <TextBlock x:Name="ReportSub" Style="{StaticResource Sub}" />
+                        </StackPanel>
+                    </StackPanel>
+                    <ItemsControl x:Name="ReportTiles" Margin="0,14,0,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="3" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource FieldBrush}" CornerRadius="8" Padding="12,8" Margin="0,0,8,8">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Label}" Style="{StaticResource Sub}" FontSize="12" />
+                                        <TextBlock Text="{Binding Value}" FontSize="18" FontWeight="SemiBold" Foreground="{Binding Brush}" />
+                                        <TextBlock Text="{Binding Sub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0">
+                <DockPanel>
+                    <TextBlock x:Name="ProblemsTitle" DockPanel.Dock="Top" Text="{DynamicResource L.Rep.ProblemsTitle}" Style="{StaticResource CardTitle}" />
+                    <TextBlock x:Name="NoProblems" DockPanel.Dock="Top" Text="{DynamicResource L.Rep.NoProblems}" Style="{StaticResource Sub}" Visibility="Collapsed" />
+                    <ListBox x:Name="ProblemsList" Style="{StaticResource PlainList}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition />
+                                    </Grid.ColumnDefinitions>
+                                    <Border CornerRadius="4" Padding="7,2" Margin="0,1,10,0" VerticalAlignment="Top" BorderThickness="1" BorderBrush="{Binding Brush}">
+                                        <TextBlock Text="{Binding Status}" FontSize="11.5" Foreground="{Binding Brush}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding Path}" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding Reason}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- ============================== FOOTER ============================== -->
+        <Border Grid.Row="3" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" Padding="24,12">
+            <Grid>
+                <Grid x:Name="SetupFooter">
+                    <TextBlock x:Name="SummaryText" VerticalAlignment="Center" Style="{StaticResource Sub}" Margin="0,0,180,0" />
+                    <Button x:Name="StartBtn" Style="{StaticResource Primary}" HorizontalAlignment="Right" />
+                </Grid>
+                <StackPanel x:Name="RunFooter" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
+                    <Button x:Name="PauseBtn" Margin="0,0,8,0" Padding="18,9">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="PauseIcon" Text="&#xE769;" Style="{StaticResource Icon}" Margin="0,0,8,0" />
+                            <TextBlock x:Name="PauseLabel" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="CancelBtn" Padding="18,9">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" Margin="0,0,8,0" />
+                            <TextBlock Text="{DynamicResource L.Btn.Cancel}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <Grid x:Name="ReportFooter" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="SaveReportBtn" Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" Margin="0,0,7,0" />
+                                <TextBlock Text="{DynamicResource L.Btn.SaveReport}" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="OpenDestBtn" Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE838;" Style="{StaticResource Icon}" Margin="0,0,7,0" />
+                                <TextBlock Text="{DynamicResource L.Btn.OpenCopy}" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="RetryBtn">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" Margin="0,0,7,0" />
+                                <TextBlock Text="{DynamicResource L.Btn.RetryProblems}" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <Button x:Name="NewJobBtn" Style="{StaticResource Primary}" HorizontalAlignment="Right" Content="{DynamicResource L.Btn.NewJob}" />
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- drag-over veil -->
+        <Border x:Name="DropVeil" Grid.RowSpan="4" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                BorderThickness="3" Visibility="Collapsed" IsHitTestVisible="False">
+            <TextBlock x:Name="DropVeilText" Text="{DynamicResource L.Drop.Release}" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+    </Grid>
+</Window>
