@@ -61,6 +61,8 @@ Nothing is downloaded later without asking: the program only offers updates.
    dropped, shown as "~". While it runs you see size, file count, speed, time left, the current file and what
    happens at a bad spot.
    Pause and Cancel buttons are there. The PC does not go to sleep while copying.
+   **robocopy settings** (threads, pauses, the stall limit, exclusions, extra switches) open from the button at the
+   top of the window; the exact command line is shown under them.
 5. At the end there is a report: copied / already there / not copied / rescued / deleted from the source, with the list of problem files.
    It can be saved (txt, or csv for Excel), and the problem files can be run again. Every report is also kept in `%APPDATA%\DropCopy\reports`.
 

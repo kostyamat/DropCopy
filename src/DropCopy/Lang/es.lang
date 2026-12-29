@@ -299,3 +299,5 @@ Rep.Held = Windows aún retiene lecturas del disco que no responde: {0}. Descon�
 Adv.Stall = Omitir un archivo en el que el disco no responde, segundos
 Adv.StallSub = un disco dañado puede retener una lectura durante minutos; el archivo va al informe y todo lo demás se copia
 Run.OfAbout = {0} de ~{1}
+Hdr.Settings = Ajustes de robocopy
+Hdr.SettingsTip = Hilos, pausas, límite de espera del disco, exclusiones, parámetros extra

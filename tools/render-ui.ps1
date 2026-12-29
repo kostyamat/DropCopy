@@ -1,4 +1,4 @@
-﻿# Renders the three DropCopy screens off-screen into PNGs, to check the design without clicking through it.
+# Renders the three DropCopy screens off-screen into PNGs, to check the design without clicking through it.
 # powershell -STA -File tools\render-ui.ps1 -OutDir <folder> [-Sample <folder to list as a source>] [-Theme dark|light]
 param([Parameter(Mandatory)][string]$OutDir, [string]$Sample = "$PSScriptRoot\..\src", [string]$Lang = "uk")
 $ErrorActionPreference = 'Stop'
@@ -68,6 +68,20 @@ try {
     $w.FindName('AdvancedExpander').IsExpanded = $true
     Pump 1500
     Save-View $w "setup-$Lang" 1500
+    # what a user sees first: defaults, the window at its own size
+    $w.FindName('SkipRadio').IsChecked = $true; $w.FindName('CopyRadio').IsChecked = $true
+    $w.FindName('AdvancedExpander').IsExpanded = $false
+    Pump 800
+    Save-View $w "first-$Lang" 790
+    # the header button opens the robocopy settings and scrolls to them
+    $btn = $w.FindName('SettingsBtn')
+    $btn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent, $btn))
+    Pump 800
+    Save-View $w "settings-$Lang" 790
+    $w.FindName('SetupView').ScrollToTop()
+    $w.FindName('RescueRadio').IsChecked = $true; $w.FindName('MoveRadio').IsChecked = $true
+    $w.FindName('AdvancedExpander').IsExpanded = $true
+    Pump 500
     "move=$($w.FindName('MoveRadio').IsChecked) copy=$($w.FindName('CopyRadio').IsChecked) rescue=$($w.FindName('RescueRadio').IsChecked)" | Out-File -Append $log
 
     # ---- run screen with a made-up state

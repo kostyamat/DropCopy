@@ -11,7 +11,7 @@
     <RootNamespace>DropCopy</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\DropCopy.ico</ApplicationIcon>
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
     <Product>DropCopy</Product>
     <Description>Fast folder copy and move with robocopy: live progress, rescue of damaged files</Description>
     <Company>kostyamat</Company>

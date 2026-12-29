@@ -128,6 +128,16 @@ namespace DropCopy
             RetryBtn.Click += (s, e) => RetryProblems();
 
             CheckUpdatesBtn.Click += async (s, e) => await CheckUpdatesAsync(manual: true);
+            // the robocopy settings sit at the bottom of a long page: one click opens them and scrolls there
+            SettingsBtn.Click += (s, e) =>
+            {
+                AdvancedExpander.IsExpanded = true;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var top = AdvancedExpander.TransformToAncestor(SetupView).Transform(new Point(0, 0)).Y;
+                    SetupView.ScrollToVerticalOffset(SetupView.VerticalOffset + top - 8);
+                }), DispatcherPriority.Loaded);
+            };
             UpdateLaterBtn.Click += (s, e) => DismissUpdate();
             UpdateNowBtn.Click += async (s, e) => { if (_updateAction != null) await _updateAction(); };
         }
@@ -403,6 +413,7 @@ namespace DropCopy
             SetupFooter.Visibility = SetupView.Visibility;
             RunFooter.Visibility = RunView.Visibility;
             ReportFooter.Visibility = ReportView.Visibility;
+            SettingsBtn.Visibility = SetupView.Visibility;
             if (view == SetupView) { EmptyHint.Visibility = _sources.Count == 0 ? Visibility.Visible : Visibility.Collapsed; RefreshDestChips(); RefreshSummary(); }
         }
 

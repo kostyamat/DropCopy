@@ -52,6 +52,12 @@
                     </ItemsControl>
                 </Border>
             </Popup>
+            <Button x:Name="SettingsBtn" Style="{StaticResource Ghost}" ToolTip="{DynamicResource L.Hdr.SettingsTip}" Margin="0,0,4,0">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE713;" Style="{StaticResource Icon}" Margin="0,0,7,0" />
+                    <TextBlock Text="{DynamicResource L.Hdr.Settings}" />
+                </StackPanel>
+            </Button>
             <Button x:Name="CheckUpdatesBtn" Style="{StaticResource Ghost}" ToolTip="{DynamicResource L.Hdr.UpdatesTip}">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE895;" Style="{StaticResource Icon}" Margin="0,0,7,0" />

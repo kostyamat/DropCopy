@@ -299,3 +299,5 @@ Rep.Held = Windows hält noch Lesevorgänge des stummen Laufwerks: {0}. Trenne e
 Adv.Stall = Datei überspringen, wenn das Laufwerk so lange nicht antwortet, Sekunden
 Adv.StallSub = ein beschädigtes Laufwerk kann einen Lesevorgang minutenlang halten; die Datei kommt in den Bericht, alles andere wird kopiert
 Run.OfAbout = {0} von ~{1}
+Hdr.Settings = robocopy-Einstellungen
+Hdr.SettingsTip = Threads, Pausen, Wartegrenze für die Festplatte, Ausschlüsse, weitere Schalter
