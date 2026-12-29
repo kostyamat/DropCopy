@@ -19,13 +19,14 @@ namespace DropCopy.Core
             if (e.UnreadableBytes > 0) parts.Add(Loc.F("Rsn.Zeros", Fmt.Bytes(e.UnreadableBytes), Fmt.Bytes(e.Size)));
             if (e.RepairedCopy != null) parts.Add(Loc.F("Rsn.Repaired", Path.GetFileName(e.RepairedCopy)));
             if (!string.IsNullOrEmpty(e.Note)) parts.Add(e.Note);
+            if (!string.IsNullOrEmpty(e.ConvertError) && e.Status != FileStatus.Failed) parts.Add(Loc.F("Rsn.NotConverted", e.ConvertError));
             if (e.Status == FileStatus.Recovered || e.Status == FileStatus.Rescued) parts.Add(Loc.T("Rsn.SourceKept"));
             return string.Join("; ", parts.Distinct());
         }
 
         public static bool IsProblem(FileEntry e) =>
             e.Status == FileStatus.Failed || e.Status == FileStatus.Rescued || e.Status == FileStatus.Recovered ||
-            e.Status == FileStatus.VerifyFailed || e.Status == FileStatus.Pending || !string.IsNullOrEmpty(e.Note);
+            e.Status == FileStatus.VerifyFailed || e.Status == FileStatus.Pending || !string.IsNullOrEmpty(e.Note) || !string.IsNullOrEmpty(e.ConvertError);
 
         public static string Text(JobReport r)
         {
@@ -34,7 +35,7 @@ namespace DropCopy.Core
             sb.AppendLine(new string('=', 60));
             var head = new List<KeyValuePair<string, string>>
             {
-                Pair("Txt.Mode", Loc.T(r.Mode == CopyMode.Move ? "Txt.ModeMove" : "Txt.ModeCopy")),
+                Pair("Txt.Mode", Loc.T(r.Mode == CopyMode.Convert ? "Txt.ModeConvert" : r.Mode == CopyMode.Move ? "Txt.ModeMove" : "Txt.ModeCopy")),
                 Pair("Txt.Start", r.Started.ToString("G", Loc.Culture)),
                 Pair("Txt.End", r.Finished.ToString("G", Loc.Culture) + "  (" + Fmt.Duration(r.Finished - r.Started) + ")"),
                 Pair("Txt.To", r.Destination),
@@ -47,6 +48,11 @@ namespace DropCopy.Core
             if (r.FatalError != null) sb.AppendLine(Loc.T("Txt.Fatal") + " " + r.FatalError);
             if (r.DeadDrives.Count > 0) sb.AppendLine(Loc.F("Rep.DiskDead", string.Join(", ", r.DeadDrives)));
             if (r.HeldReads > 0) sb.AppendLine(Loc.F("Rep.Held", r.HeldReads));
+            if (r.ConvertEngine != null)
+            {
+                sb.AppendLine(Loc.F("Txt.Converted", Fmt.Count(r.Converted), Fmt.Count(r.ConvertFailed), r.ConvertEngine, ConvertRate(r)));
+                foreach (var root in r.ConvertRoots) sb.AppendLine("  " + root);
+            }
             sb.AppendLine();
 
             var rows = new List<string[]>();
@@ -88,6 +94,8 @@ namespace DropCopy.Core
             }
             return sb.ToString();
         }
+
+        public static string ConvertRate(JobReport r) => r.ConvertSeconds > 0 ? (r.Converted / r.ConvertSeconds).ToString("0.0", Loc.Culture) : "—";
 
         private static KeyValuePair<string, string> Pair(string key, string value) => new KeyValuePair<string, string>(Loc.T(key), value);
 

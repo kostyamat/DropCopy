@@ -11,15 +11,16 @@
     <RootNamespace>DropCopy</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\DropCopy.ico</ApplicationIcon>
-    <Version>0.1.3</Version>
+    <Version>0.2.0</Version>
     <Product>DropCopy</Product>
-    <Description>Fast folder copy and move with robocopy: live progress, rescue of damaged files</Description>
+    <Description>Fast folder copy and move with robocopy: live progress, rescue of damaged files, RAW photos developed on the graphics card</Description>
     <Company>kostyamat</Company>
     <Copyright>© 2026 kostyamat</Copyright>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <Prefer32Bit>false</Prefer32Bit>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <DebugType>embedded</DebugType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -33,6 +34,9 @@
     <Resource Include="Assets\DropCopy.ico" />
     <!-- interface languages: one Key = Value file per language, embedded in the exe -->
     <EmbeddedResource Include="Lang\*.lang" LogicalName="Lang.%(Filename).lang" />
+    <!-- RAW develop for NVIDIA cards, compiled from Core\Raw\develop.cu by tools\build-ptx.py -->
+    <EmbeddedResource Include="Core\Raw\develop.ptx" LogicalName="DropCopy.Core.Raw.develop.ptx" />
+    <None Remove="Core\Raw\develop.cu" />
   </ItemGroup>
 
 </Project>

@@ -174,7 +174,7 @@ namespace DropCopy.Core
                     if (fm.Success)
                     {
                         currentFile = fm.Groups[2].Value.Trim();
-                        Seen.Add(currentFile);
+                        lock (Seen) Seen.Add(currentFile);
                         progress.CurrentFile = currentFile;
                         progress.DoneFiles++;
                         if (!progress.DetailIsWarning || sameErrorCount == 0) progress.Detail = "";

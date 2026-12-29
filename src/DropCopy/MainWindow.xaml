@@ -216,11 +216,21 @@
                                     </StackPanel>
                                 </StackPanel>
                             </RadioButton>
+                            <RadioButton x:Name="ConvertRadio" GroupName="mode" Style="{StaticResource Option}" MinWidth="220">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE91B;" Style="{StaticResource Icon}" FontSize="18" Margin="0,0,10,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Mode.Convert}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Mode.ConvertSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </RadioButton>
                         </WrapPanel>
                         <Border x:Name="MoveNote" Visibility="Collapsed" Background="{DynamicResource FieldBrush}" CornerRadius="7" Padding="12,8" Margin="0,0,0,8">
                             <TextBlock Style="{StaticResource Sub}" Text="{DynamicResource L.Mode.MoveNote}" />
                         </Border>
 
+                        <StackPanel x:Name="BadSection">
                         <TextBlock Text="{DynamicResource L.Bad.Title}" FontWeight="SemiBold" Margin="0,8,0,8" />
                         <WrapPanel>
                             <RadioButton x:Name="SkipRadio" GroupName="bad" Style="{StaticResource Option}" IsChecked="True">
@@ -256,6 +266,74 @@
                         <TextBlock Text="{DynamicResource L.Verify.Title}" FontWeight="SemiBold" Margin="0,14,0,4" />
                         <TextBlock Text="{DynamicResource L.Verify.Always}" Style="{StaticResource Sub}" Margin="0,0,0,4" />
                         <CheckBox x:Name="HashCheck" Content="{DynamicResource L.Verify.Hash}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- RAW photos: developed as soon as each one is copied -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource L.Raw.Title}" Style="{StaticResource CardTitle}" />
+                        <CheckBox x:Name="ConvertCheck" Content="{DynamicResource L.Raw.Check}" />
+                        <TextBlock x:Name="ConvertOnlyNote" Visibility="Collapsed" Style="{StaticResource Sub}" TextWrapping="Wrap" Text="{DynamicResource L.Raw.OnlyNote}" />
+                        <StackPanel x:Name="ConvertPanel" Margin="0,10,0,0">
+                            <TextBlock Text="{DynamicResource L.Raw.Method}" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <WrapPanel>
+                                <RadioButton x:Name="FastRadio" GroupName="rawm" Style="{StaticResource Option}" IsChecked="True">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Raw.Fast}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Raw.FastSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="CameraRadio" GroupName="rawm" Style="{StaticResource Option}">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Raw.Camera}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Raw.CameraSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="BestRadio" GroupName="rawm" Style="{StaticResource Option}">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Raw.Best}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Raw.BestSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </WrapPanel>
+                            <TextBlock Text="{DynamicResource L.Raw.Format}" FontWeight="SemiBold" Margin="0,8,0,8" />
+                            <WrapPanel>
+                                <RadioButton x:Name="JpegRadio" GroupName="rawf" Style="{StaticResource Option}" IsChecked="True">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Raw.Jpeg}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Raw.JpegSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="TiffRadio" GroupName="rawf" Style="{StaticResource Option}">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Raw.Tiff}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Raw.TiffSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="PngRadio" GroupName="rawf" Style="{StaticResource Option}">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource L.Raw.Png}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource L.Raw.PngSub}" Style="{StaticResource Sub}" FontSize="12" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </WrapPanel>
+                            <StackPanel x:Name="QualityRow" Orientation="Horizontal" Margin="0,0,0,6">
+                                <TextBlock Text="{DynamicResource L.Raw.Quality}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <Button x:Name="QualityMinus" Content="−" Padding="10,3" />
+                                <TextBlock x:Name="QualityText" Text="92" Width="34" TextAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                <Button x:Name="QualityPlus" Content="+" Padding="10,3" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <TextBlock Text="{DynamicResource L.Raw.Size}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <Button x:Name="SizeMinus" Content="−" Padding="10,3" />
+                                <TextBlock x:Name="SizeText" Text="" MinWidth="90" TextAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                <Button x:Name="SizePlus" Content="+" Padding="10,3" />
+                            </StackPanel>
+                            <TextBlock x:Name="ConvertWhere" Style="{StaticResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            <TextBlock x:Name="ConvertStatus" Style="{StaticResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 

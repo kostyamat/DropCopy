@@ -46,6 +46,8 @@ namespace DropCopy.Core
             Native.SetThreadExecutionState(Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED);
             try
             {
+                if (_o.Mode == CopyMode.Convert) { ConvertOnly(items, destination); return Finish(); }
+
                 List<CopyUnit> units;
                 if (retryOnly != null)
                 {
@@ -61,10 +63,12 @@ namespace DropCopy.Core
                     if (units == null) return Finish();
                 }
 
+                if (_o.ConvertRaw) StartConverter();
                 CopyPhase(units);
                 _scanStop?.Cancel();
                 if (_o.BadMode == BadFileMode.Rescue) RescuePhase();
                 if (_o.BadMode == BadFileMode.Rescue && _o.RepairMedia) RepairPhase();
+                if (_conv != null) ConvertPhase();
                 if (_o.VerifyHash) VerifyPhase();
                 if (_o.Mode == CopyMode.Move) DeleteSourcePhase(units);
             }
@@ -85,6 +89,8 @@ namespace DropCopy.Core
             finally
             {
                 _scanStop?.Cancel();
+                _feedStop?.Cancel();
+                _conv?.Dispose();
                 _p.Counting = false;
                 Native.SetThreadExecutionState(Native.ES_CONTINUOUS);
             }
@@ -275,6 +281,7 @@ namespace DropCopy.Core
 
         private void CopyPhase(List<CopyUnit> units)
         {
+            _units = units;   // the RAW feed watches their copies
             var stop = _copyStop?.Token ?? _ct;
             int retries = _o.BadMode == BadFileMode.Retry ? Math.Max(0, _o.Retries) : 0;
             long bytesBefore = 0;
@@ -362,6 +369,10 @@ namespace DropCopy.Core
                     }
                 }
 
+                if (_conv != null)
+                    foreach (var e in todo)
+                        if ((e.Status == FileStatus.Copied || e.Status == FileStatus.AlreadyThere) && Raw.RawConverter.IsRaw(e.Source))
+                            _conv.Enqueue(e.Target, ConvertOutput(unit, e.RelativePath));
                 bytesBefore += unit.BytesToCopy;
                 filesBefore += todo.Length;
                 _p.DoneBytes = bytesBefore;
@@ -370,6 +381,156 @@ namespace DropCopy.Core
                 _p.Detail = ""; _p.DetailIsWarning = false;
                 if (cancelled) throw new OperationCanceledException();
             }
+        }
+
+        // ---------------------------------------------------------------- RAW conversion
+
+        private Raw.RawConverter _conv;
+        private CancellationTokenSource _feedStop;
+        private volatile List<CopyUnit> _units;
+        private readonly Dictionary<string, FileEntry> _convEntry = new Dictionary<string, FileEntry>(StringComparer.OrdinalIgnoreCase);
+
+        private string FormatName => _o.ConvertFormat == Raw.ConvertFormat.Tiff16 ? "TIFF" : _o.ConvertFormat == Raw.ConvertFormat.Png ? "PNG" : "JPEG";
+
+        /// <summary>
+        /// Where the photo of a copied RAW goes: a folder next to the copy, "DCIM (JPEG)" beside "DCIM", same
+        /// subfolders. Never next to the RAW itself: the camera's own IMG_0001.JPG would be overwritten.
+        /// </summary>
+        private string ConvertOutput(CopyUnit unit, string rel)
+        {
+            string root = unit.FileNames == null ? unit.TargetDir.TrimEnd('\\') + " (" + FormatName + ")" : Path.Combine(unit.TargetDir, FormatName);
+            lock (_report.ConvertRoots) if (!_report.ConvertRoots.Contains(root, StringComparer.OrdinalIgnoreCase)) _report.ConvertRoots.Add(root);
+            return Path.Combine(root, Path.ChangeExtension(rel, Raw.ImageWriter.Extension(_o.ConvertFormat)));
+        }
+
+        private void StartConverter()
+        {
+            try
+            {
+                _conv = new Raw.RawConverter(_o.ConvertMethod, _o.ConvertFormat, _o.ConvertQuality, _o.ConvertLongSide, _ct);
+                _report.ConvertEngine = _conv.Engine;
+                _p.AddEvent(Loc.F("Ev.ConvertStart", _conv.Engine) + (_conv.HasExif ? "" : " " + Loc.T("Ev.ConvertNoExif")));
+            }
+            catch (Exception e)
+            {
+                _p.AddEvent(Loc.F("Ev.ConvertCannot", e.Message));
+                _conv = null;
+                return;
+            }
+            _feedStop = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            var tok = _feedStop.Token;
+            new Thread(() => FeedWhileCopying(tok)) { IsBackground = true, Name = "raw feed" }.Start();
+        }
+
+        /// <summary>
+        /// The pipeline: a RAW robocopy has finished (the copy has the size and date of the original) is converted
+        /// from the copy at once, while the rest of the card is still being copied. The card is read only once.
+        /// </summary>
+        private void FeedWhileCopying(CancellationToken tok)
+        {
+            // robocopy /MT writes its log in batches, so the copies themselves are watched: a RAW whose copy
+            // has the size and the date of the original is complete (robocopy dates a file only when it is done)
+            var fed = new HashSet<FileEntry>();
+            while (!tok.IsCancellationRequested)
+            {
+                try { Task.Delay(250, tok).Wait(); } catch { return; }
+                var conv = _conv; var units = _units;
+                if (conv == null) return;
+                _p.ConvertTotal = conv.Total; _p.ConvertDone = conv.Done; _p.ConvertFailed = conv.Failed;
+                if (units == null) continue;
+                foreach (var u in units)
+                {
+                    FileEntry[] files;
+                    lock (u.Files) files = u.Files.ToArray();
+                    foreach (var e in files)
+                    {
+                        if (fed.Contains(e) || !Raw.RawConverter.IsRaw(e.Source)) continue;
+                        try
+                        {
+                            var ti = new FileInfo(e.Target);
+                            if (!ti.Exists || ti.Length != e.Size || !Scanner.SameTime(ti.LastWriteTimeUtc, e.ModifiedUtc)) continue;
+                        }
+                        catch { continue; }
+                        fed.Add(e);
+                        conv.Enqueue(e.Target, ConvertOutput(u, e.RelativePath));
+                        _p.ConvertTotal = conv.Total;
+                    }
+                }
+            }
+        }
+        private static string RelativeOf(CopyUnit u, string source)
+        {
+            if (u.FileNames != null) return Path.GetFileName(source);
+            string root = u.SourceDir.TrimEnd('\\') + "\\";
+            return source.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? source.Substring(root.Length) : null;
+        }
+
+        /// <summary>After the copy: the photos still in the queue, with their own progress.</summary>
+        private void ConvertPhase()
+        {
+            _feedStop?.Cancel();
+            Begin(Phase.Convert, Loc.T("Job.Converting"), 0, _conv.Total);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            _conv.Finish(() =>
+            {
+                _p.TotalFiles = _conv.Total; _p.DoneFiles = _conv.Done + _conv.Failed;
+                _p.ConvertTotal = _conv.Total; _p.ConvertDone = _conv.Done; _p.ConvertFailed = _conv.Failed;
+                _p.CurrentFile = _conv.Current ?? "";
+            });
+            _ct.ThrowIfCancellationRequested();
+            CollectConversions(sw.Elapsed.TotalSeconds);
+        }
+
+        private void CollectConversions(double seconds)
+        {
+            var bySource = new Dictionary<string, FileEntry>(StringComparer.OrdinalIgnoreCase);
+            lock (_report.Files) foreach (var e in _report.Files) { bySource[e.Target] = e; bySource[e.Source] = e; }
+            foreach (var res in _conv.Results)
+            {
+                if (!bySource.TryGetValue(res.Source, out var e)) continue;
+                if (res.Error == null) e.ConvertedTo = res.Output;
+                else { e.ConvertError = res.Error; _p.AddEvent(Loc.F("Ev.ConvertFailed", Path.GetFileName(res.Source), res.Error)); }
+            }
+            _report.Converted = _conv.Done; _report.ConvertFailed = _conv.Failed; _report.ConvertSeconds = seconds;
+            _p.ConvertTotal = _conv.Total; _p.ConvertDone = _conv.Done; _p.ConvertFailed = _conv.Failed;
+            _p.AddEvent(Loc.F("Ev.ConvertDone", Fmt.Files(_conv.Done), _conv.Engine));
+        }
+
+        /// <summary>Mode "Convert": no copy, every RAW of the dropped folders is developed into the destination.</summary>
+        private void ConvertOnly(IList<SourceItem> items, string destination)
+        {
+            Begin(Phase.Scan, Loc.T("Job.Counting"), 0, 0);
+            Directory.CreateDirectory(destination);
+            var units = new Scanner(_o).Plan(items, destination, _report, _p, _ct);
+            foreach (var u in units) u.Scanned.Set();   // Plan put the files in the report already
+            StartConverter();
+            if (_conv == null) { _report.FatalError = Loc.T("Conv.NoLibRaw"); return; }
+            string ext = Raw.ImageWriter.Extension(_o.ConvertFormat);
+            lock (_report.Files) _report.Files.RemoveAll(e => !Raw.RawConverter.IsRaw(e.Source));   // the rest is not touched at all
+            foreach (var e in _report.Files)
+            {
+                e.Status = FileStatus.Pending;
+                _conv.Enqueue(e.Source, Path.ChangeExtension(e.Target, ext));
+            }
+            foreach (var it in items) _report.ConvertRoots.Add(it.IsFile ? destination : Path.Combine(destination, it.TargetName));
+            Begin(Phase.Convert, Loc.T("Job.Converting"), 0, _conv.Total);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            _conv.Finish(() =>
+            {
+                _p.TotalFiles = _conv.Total; _p.DoneFiles = _conv.Done + _conv.Failed;
+                _p.ConvertTotal = _conv.Total; _p.ConvertDone = _conv.Done; _p.ConvertFailed = _conv.Failed;
+                _p.CurrentFile = _conv.Current ?? "";
+            });
+            _ct.ThrowIfCancellationRequested();
+            CollectConversions(sw.Elapsed.TotalSeconds);
+            var skipped = new HashSet<string>(_conv.Results.Where(x => x.Skipped).Select(x => x.Source), StringComparer.OrdinalIgnoreCase);
+            foreach (var e in _report.Files)
+            {
+                if (e.ConvertedTo != null) e.Status = skipped.Contains(e.Source) ? FileStatus.AlreadyThere : FileStatus.Copied;
+                else if (e.ConvertError != null) { e.Status = FileStatus.Failed; e.ErrorText = e.ConvertError; }
+                else if (File.Exists(Path.ChangeExtension(e.Target, ext))) { e.Status = FileStatus.AlreadyThere; e.ConvertedTo = Path.ChangeExtension(e.Target, ext); }
+            }
+            lock (_report.Files) _p.BadFiles = _report.Files.Count(f => f.Status == FileStatus.Failed);
         }
 
         private static string DriveOf(string path)

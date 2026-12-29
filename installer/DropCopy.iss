@@ -1,4 +1,4 @@
-﻿; DropCopy installer (Inno Setup 6). Built by build.ps1, which passes the defines below.
+; DropCopy installer (Inno Setup 6). Built by build.ps1, which passes the defines below.
 ; Installs for the current user without admin rights by default; carries FFmpeg inside.
 
 #ifndef AppVersion
@@ -86,6 +86,9 @@ Root: HKCU; Subkey: "Software\DropCopy"; ValueType: string; ValueName: "Language
 [Files]
 Source: "{#BinDir}\DropCopy.exe"; DestDir: "{app}"; Flags: ignoreversion; Components: main
 Source: "{#BinDir}\DropCopy.exe.config"; DestDir: "{app}"; Flags: ignoreversion; Components: main
+; RAW conversion: LibRaw reads the RAW, exiftool copies the camera's data (both in BinDir, put there by build.ps1)
+Source: "{#BinDir}\libraw.dll"; DestDir: "{app}"; Flags: ignoreversion; Components: main
+Source: "{#BinDir}\exiftool\*"; DestDir: "{app}\exiftool"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: main
 Source: "{#FfmpegDir}\ffmpeg.exe"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion; Components: ffmpeg
 Source: "{#FfmpegDir}\LICENSE.txt"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion skipifsourcedoesntexist; Components: ffmpeg
 Source: "{#FfmpegDir}\README.txt"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion skipifsourcedoesntexist; Components: ffmpeg

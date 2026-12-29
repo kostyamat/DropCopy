@@ -99,6 +99,15 @@ namespace DropCopy
 
             CopyRadio.Checked += (s, e) => ModeChanged();
             MoveRadio.Checked += (s, e) => ModeChanged();
+            ConvertRadio.Checked += (s, e) => ModeChanged();
+            ConvertCheck.Checked += (s, e) => ConvertChanged();
+            ConvertCheck.Unchecked += (s, e) => ConvertChanged();
+            foreach (var rb in new[] { FastRadio, CameraRadio, BestRadio, JpegRadio, TiffRadio, PngRadio }) rb.Checked += (s, e) => ConvertChanged();
+            QualityMinus.Click += (s, e) => { QualityText.Text = Math.Max(50, Num(QualityText) - 2).ToString(); };
+            QualityPlus.Click += (s, e) => { QualityText.Text = Math.Min(100, Num(QualityText) + 2).ToString(); };
+            SizeMinus.Click += (s, e) => { _sizeIndex = Math.Min(SizePresets.Length - 1, _sizeIndex + 1); ConvertChanged(); };
+            SizePlus.Click += (s, e) => { _sizeIndex = Math.Max(0, _sizeIndex - 1); ConvertChanged(); };
+            RefreshRawStatus();
             SkipRadio.Checked += (s, e) => BadModeChanged();
             RetryRadio.Checked += (s, e) => BadModeChanged();
             RescueRadio.Checked += (s, e) => BadModeChanged();
@@ -124,7 +133,7 @@ namespace DropCopy
             CancelBtn.Click += (s, e) => CancelJob();
             NewJobBtn.Click += (s, e) => { _sources.Clear(); ShowView(SetupView); };
             SaveReportBtn.Click += (s, e) => SaveReport();
-            OpenDestBtn.Click += (s, e) => OpenFolder(_report?.Destination);
+            OpenDestBtn.Click += (s, e) => OpenFolder(_report?.Mode == CopyMode.Convert ? _report.ConvertRoots.FirstOrDefault(Directory.Exists) ?? _report.Destination : _report?.Destination);
             RetryBtn.Click += (s, e) => RetryProblems();
 
             CheckUpdatesBtn.Click += async (s, e) => await CheckUpdatesAsync(manual: true);
@@ -159,6 +168,16 @@ namespace DropCopy
         {
             CopyRadio.IsChecked = o.Mode == CopyMode.Copy;
             MoveRadio.IsChecked = o.Mode == CopyMode.Move;
+            ConvertRadio.IsChecked = o.Mode == CopyMode.Convert;
+            ConvertCheck.IsChecked = o.ConvertRaw;
+            FastRadio.IsChecked = o.ConvertMethod == Core.Raw.ConvertMethod.Fast;
+            CameraRadio.IsChecked = o.ConvertMethod == Core.Raw.ConvertMethod.Camera;
+            BestRadio.IsChecked = o.ConvertMethod == Core.Raw.ConvertMethod.Best;
+            JpegRadio.IsChecked = o.ConvertFormat == Core.Raw.ConvertFormat.Jpeg;
+            TiffRadio.IsChecked = o.ConvertFormat == Core.Raw.ConvertFormat.Tiff16;
+            PngRadio.IsChecked = o.ConvertFormat == Core.Raw.ConvertFormat.Png;
+            QualityText.Text = (o.ConvertQuality <= 0 ? 92 : o.ConvertQuality).ToString();
+            _sizeIndex = Math.Max(0, Array.IndexOf(SizePresets, o.ConvertLongSide));
             SkipRadio.IsChecked = o.BadMode == BadFileMode.Skip;
             RetryRadio.IsChecked = o.BadMode == BadFileMode.Retry;
             RescueRadio.IsChecked = o.BadMode == BadFileMode.Rescue;
@@ -175,12 +194,17 @@ namespace DropCopy
             ExcludeFilesBox.Text = o.ExcludeFiles;
             ExcludeDirsBox.Text = o.ExcludeDirs;
             ExtraArgsBox.Text = o.ExtraArgs;
-            ModeChanged(); BadModeChanged();
+            ModeChanged(); BadModeChanged(); ConvertChanged();
         }
 
         private JobOptions ReadOptions() => new JobOptions
         {
-            Mode = MoveRadio.IsChecked == true ? CopyMode.Move : CopyMode.Copy,
+            Mode = ConvertRadio.IsChecked == true ? CopyMode.Convert : MoveRadio.IsChecked == true ? CopyMode.Move : CopyMode.Copy,
+            ConvertRaw = ConvertCheck.IsChecked == true,
+            ConvertMethod = CameraRadio.IsChecked == true ? Core.Raw.ConvertMethod.Camera : BestRadio.IsChecked == true ? Core.Raw.ConvertMethod.Best : Core.Raw.ConvertMethod.Fast,
+            ConvertFormat = TiffRadio.IsChecked == true ? Core.Raw.ConvertFormat.Tiff16 : PngRadio.IsChecked == true ? Core.Raw.ConvertFormat.Png : Core.Raw.ConvertFormat.Jpeg,
+            ConvertQuality = Math.Max(50, Math.Min(100, Num(QualityText))),
+            ConvertLongSide = SizePresets[_sizeIndex],
             BadMode = RescueRadio.IsChecked == true ? BadFileMode.Rescue : RetryRadio.IsChecked == true ? BadFileMode.Retry : BadFileMode.Skip,
             Retries = Num(RetriesText),
             Threads = Math.Max(1, Num(ThreadsText)),
@@ -199,10 +223,42 @@ namespace DropCopy
 
         private void ModeChanged()
         {
-            bool move = MoveRadio.IsChecked == true;
+            bool move = MoveRadio.IsChecked == true, convert = ConvertRadio.IsChecked == true;
             MoveNote.Visibility = move ? Visibility.Visible : Visibility.Collapsed;
-            StartBtn.Content = Loc.T(move ? "Btn.Move" : "Btn.Copy");
+            BadSection.Visibility = convert ? Visibility.Collapsed : Visibility.Visible;
+            StartBtn.Content = Loc.T(convert ? "Btn.Convert" : move ? "Btn.Move" : "Btn.Copy");
+            ConvertChanged();
             RefreshCommandPreview();
+        }
+
+        // long side of the converted photos: 0 = as the camera made it
+        private static readonly int[] SizePresets = { 0, 6000, 4000, 3000, 2048, 1600, 1080 };
+        private int _sizeIndex;
+
+        private void ConvertChanged()
+        {
+            if (ConvertPanel == null) return;
+            bool only = ConvertRadio.IsChecked == true, on = only || ConvertCheck.IsChecked == true;
+            ConvertCheck.Visibility = only ? Visibility.Collapsed : Visibility.Visible;
+            ConvertOnlyNote.Visibility = only ? Visibility.Visible : Visibility.Collapsed;
+            ConvertPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            bool jpeg = JpegRadio.IsChecked == true && CameraRadio.IsChecked != true;
+            QualityRow.Visibility = jpeg ? Visibility.Visible : Visibility.Collapsed;
+            SizeText.Text = SizePresets[_sizeIndex] == 0 ? Loc.T("Raw.SizeFull") : SizePresets[_sizeIndex] + " px";
+            string fmt = TiffRadio.IsChecked == true ? "TIFF" : PngRadio.IsChecked == true ? "PNG" : "JPEG";
+            ConvertWhere.Text = only ? Loc.T("Raw.WhereOnly") : Loc.F("Raw.WhereCopy", fmt);
+        }
+
+        private async void RefreshRawStatus()
+        {
+            string text = await Task.Run(() =>
+            {
+                if (!Core.Raw.LibRaw.Available) return Loc.T("Conv.NoLibRaw");
+                string s = Core.Raw.GpuDevelop.Available ? Loc.F("Raw.StatusGpu", Core.Raw.GpuDevelop.DeviceName) : Loc.T("Raw.StatusCpu");
+                if (Core.Raw.ExifTool.Find() == null) s += " " + Loc.T("Ev.ConvertNoExif");
+                return s;
+            });
+            ConvertStatus.Text = text;
         }
 
         private void BadModeChanged()
@@ -443,7 +499,7 @@ namespace DropCopy
             PlanPhases(options);
             UpdatePauseButton();
             ShowView(RunView);
-            HeaderSub.Text = Loc.F(options.Mode == CopyMode.Move ? "Run.MovingTo" : "Run.CopyingTo", dest);
+            HeaderSub.Text = Loc.F(options.Mode == CopyMode.Convert ? "Run.ConvertingTo" : options.Mode == CopyMode.Move ? "Run.MovingTo" : "Run.CopyingTo", dest);
 
             var engine = new JobEngine(options, _progress, _jobCts.Token, () => _paused);
             _timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(250) };
@@ -462,11 +518,14 @@ namespace DropCopy
         private void PlanPhases(JobOptions o)
         {
             _plannedPhases.Clear();
+            if (o.Mode == CopyMode.Convert) { _plannedPhases.Add(Phase.Scan); _plannedPhases.Add(Phase.Convert); _lastPhase = Phase.Idle; return; }
             _plannedPhases.Add(Phase.Copy);   // the count runs next to the copy, not before it
+            if (o.ConvertRaw) _plannedPhases.Add(Phase.Convert);
             if (o.BadMode == BadFileMode.Rescue) _plannedPhases.Add(Phase.Rescue);
             if (o.BadMode == BadFileMode.Rescue && o.RepairMedia && Ffmpeg.Find() != null) _plannedPhases.Add(Phase.Repair);
             if (o.VerifyHash) _plannedPhases.Add(Phase.Verify);
             if (o.Mode == CopyMode.Move) _plannedPhases.Add(Phase.DeleteSource);
+            _plannedPhases.Sort();   // enum order is the order the engine runs them in
             _lastPhase = Phase.Idle;
         }
 
@@ -481,6 +540,7 @@ namespace DropCopy
             {
                 _lastPhase = phase;
                 _speed.Reset();
+                _phaseClock.Restart();
                 int cur = _plannedPhases.IndexOf(phase);
                 var accent = (Brush)FindResource("AccentBrush");
                 PhaseSteps.ItemsSource = _plannedPhases.Select((ph, i) => new PhaseStep
@@ -514,9 +574,20 @@ namespace DropCopy
                 PercentText.Text = ((int)(frac * 100)).ToString() + " %";
                 VolumeValue.Text = Loc.F(of, Fmt.Bytes(done), Fmt.Bytes(total));
                 FilesValue.Text = Loc.F(of, Fmt.Count(Math.Min(p.DoneFiles, totalFiles)), Fmt.Count(totalFiles));
-                double bps = _paused ? 0 : _speed.Add(done);
-                SpeedValue.Text = _paused ? Loc.T("Run.Paused") : Fmt.Speed(bps);
-                EtaValue.Text = bps > 0 && total > done ? "~" + Fmt.Duration(TimeSpan.FromSeconds((total - done) / bps)) : "—";
+                if (phase == Phase.Convert)
+                {
+                    // photos, not bytes: a rate in photos a second and the time left from it
+                    double pps = _phaseClock.Elapsed.TotalSeconds > 1 ? p.DoneFiles / _phaseClock.Elapsed.TotalSeconds : 0;
+                    VolumeValue.Text = Loc.F("Run.ConvertedOf", Fmt.Count(p.ConvertDone), Fmt.Count(p.ConvertTotal));
+                    SpeedValue.Text = _paused ? Loc.T("Run.Paused") : pps > 0 ? Loc.F("Run.PhotosPerSec", pps.ToString("0.0", Loc.Culture)) : "—";
+                    EtaValue.Text = pps > 0 && totalFiles > p.DoneFiles ? "~" + Fmt.Duration(TimeSpan.FromSeconds((totalFiles - p.DoneFiles) / pps)) : "—";
+                }
+                else
+                {
+                    double bps = _paused ? 0 : _speed.Add(done);
+                    SpeedValue.Text = _paused ? Loc.T("Run.Paused") : Fmt.Speed(bps);
+                    EtaValue.Text = bps > 0 && total > done ? "~" + Fmt.Duration(TimeSpan.FromSeconds((total - done) / bps)) : "—";
+                }
             }
             TaskbarProgress(phase == Phase.Scan ? -1 : total > 0 ? (double)done / total : 0);
 
@@ -533,6 +604,8 @@ namespace DropCopy
             if (counting) parts.Add(Loc.T("Foot.Counting"));
             if (p.AlreadyThere > 0) parts.Add(Loc.F("Run.AlreadyThere", Fmt.Files(p.AlreadyThere)));
             if (p.BadFiles > 0) parts.Add(Loc.F("Run.Problems", Fmt.Files(p.BadFiles)));
+            if (p.ConvertTotal > 0 && phase != Phase.Convert) parts.Add(Loc.F("Run.ConvertedCount", Fmt.Count(p.ConvertDone), Fmt.Count(p.ConvertTotal)));
+            if (p.ConvertFailed > 0) parts.Add(Loc.F("Run.ConvertFailed", Fmt.Count(p.ConvertFailed)));
             CountersText.Text = string.Join(" · ", parts);
             CountersText.Foreground = (Brush)FindResource(p.BadFiles > 0 ? "WarnBrush" : "SubBrush");
 
@@ -546,6 +619,8 @@ namespace DropCopy
                 }
             }
         }
+
+        private readonly System.Diagnostics.Stopwatch _phaseClock = new System.Diagnostics.Stopwatch();
 
         private void TaskbarProgress(double frac)
         {
@@ -643,7 +718,12 @@ namespace DropCopy
                              (span.TotalSeconds > 1 ? " · " + Loc.F("Rep.Avg", Fmt.Speed(copiedBytes / span.TotalSeconds)) : "") +
                              $"\n{r.Destination}";
 
-            var tiles = new List<Tile>
+            var tiles = r.Mode == CopyMode.Convert ? new List<Tile>
+            {
+                new Tile(Loc.T("Tile.Converted"), Fmt.Count(copied), Loc.F("Tile.ConvertedSub", r.ConvertEngine ?? "—", ReportWriter.ConvertRate(r)), "OkBrush"),
+                new Tile(Loc.T("Tile.There"), Fmt.Count(there), Loc.T("Tile.ConvThereSub"), "TextBrush"),
+                new Tile(Loc.T("Tile.NotConverted"), Fmt.Count(failed + pending), failed + pending > 0 ? Loc.T("Tile.SeeList") : "—", failed + pending > 0 ? "DangerBrush" : "TextBrush"),
+            } : new List<Tile>
             {
                 new Tile(Loc.T("Tile.Copied"), Fmt.Count(copied), Fmt.Bytes(files.Where(f => f.Status == FileStatus.Copied).Sum(f => f.Size)), "OkBrush"),
                 new Tile(Loc.T("Tile.There"), Fmt.Count(there), Loc.T("Tile.ThereSub"), "TextBrush"),
@@ -656,6 +736,11 @@ namespace DropCopy
             }
             if (_jobOptions?.VerifyHash == true || verifyFailed > 0)
                 tiles.Add(new Tile(Loc.T("Tile.VerifyFailed"), Fmt.Count(verifyFailed), "SHA-256", verifyFailed > 0 ? "DangerBrush" : "TextBrush"));
+            if (r.Mode != CopyMode.Convert && r.ConvertEngine != null)
+            {
+                tiles.Add(new Tile(Loc.T("Tile.Converted"), Fmt.Count(r.Converted), Loc.F("Tile.ConvertedSub", r.ConvertEngine, ReportWriter.ConvertRate(r)), "OkBrush"));
+                if (r.ConvertFailed > 0) tiles.Add(new Tile(Loc.T("Tile.NotConverted"), Fmt.Count(r.ConvertFailed), Loc.T("Tile.SeeList"), "DangerBrush"));
+            }
             if (r.Mode == CopyMode.Move)
                 tiles.Add(new Tile(Loc.T("Tile.Deleted"), Fmt.Count(files.Count(f => f.SourceDeleted)), Loc.F("Tile.DeletedSub", r.RemovedSourceDirs.Count), "TextBrush"));
             foreach (var t in tiles) t.Brush = (Brush)FindResource(t.BrushKey);

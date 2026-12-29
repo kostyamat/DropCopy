@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 using DropCopy.Core;
 
 // End-to-end tests of the copy engine against real robocopy, in a scratch folder.
@@ -35,6 +36,9 @@ internal static class Program
         Run("cancel while the disk hangs returns at once", HangCancel);
         Run("rescue mode survives a file that hangs", HangRescue);
         Run("many small files: copying starts before the count ends", CopyWhileCounting);
+        Run("RAW: graphics card and processor develop the same picture", RawGpuMatchesCpu);
+        Run("RAW: photos are made while the copy is still running", RawPipeline);
+        Run("RAW: convert only, and a second run skips what is done", RawConvertOnly);
 
         Console.WriteLine();
         Console.WriteLine($"=== {_passed} passed, {_failed} failed ===");
@@ -48,6 +52,8 @@ internal static class Program
 
     private static void Run(string name, Action test)
     {
+        string only = Environment.GetEnvironmentVariable("DROPCOPY_TEST_ONLY");   // a part of the test names, to run just those
+        if (!string.IsNullOrEmpty(only) && name.IndexOf(only, StringComparison.OrdinalIgnoreCase) < 0) return;
         Console.WriteLine();
         Console.WriteLine("── " + name);
         var sw = Stopwatch.StartNew();
@@ -111,6 +117,109 @@ internal static class Program
             Console.WriteLine($"     {ReportWriter.StatusName(f.Status),-24} {f.RelativePath}  {(f.ErrorCode != 0 ? "code " + f.ErrorCode : "")} {f.Note}");
         if (report.FatalError != null) Console.WriteLine("     fatal: " + report.FatalError);
         return report;
+    }
+
+    // ------------------------------------------------------------------ RAW
+
+    /// <summary>A few real RAW photos (DNG and CR3): DROPCOPY_RAW_SAMPLES names a folder with dng\ and cr3\ in it.</summary>
+    private static string RawSamples(int each)
+    {
+        string from = Environment.GetEnvironmentVariable("DROPCOPY_RAW_SAMPLES");
+        if (string.IsNullOrEmpty(from) || !Directory.Exists(from)) return null;
+        string src = NewDir("raw-src-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+        foreach (var kind in new[] { "dng", "cr3" })
+        {
+            string dir = Path.Combine(from, kind);
+            if (!Directory.Exists(dir)) continue;
+            foreach (var p in Directory.GetFiles(dir).Where(DropCopy.Core.Raw.RawConverter.IsRaw).Take(each))
+            {
+                string to = Path.Combine(src, "DCIM", kind.ToUpperInvariant(), Path.GetFileName(p));
+                Directory.CreateDirectory(Path.GetDirectoryName(to));
+                File.Copy(p, to);
+            }
+        }
+        File.WriteAllText(Path.Combine(src, "DCIM", "note.txt"), "not a photo");
+        return src;
+    }
+
+    private static bool NoSamples(string src)
+    {
+        if (src != null) return false;
+        Console.WriteLine("   (skipped: set DROPCOPY_RAW_SAMPLES to a folder with dng\\ and cr3\\)");
+        return true;
+    }
+
+    private static int RawCount(string dir) => Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Count(DropCopy.Core.Raw.RawConverter.IsRaw);
+
+    private static void RawGpuMatchesCpu()
+    {
+        string src = RawSamples(1);
+        if (NoSamples(src)) return;
+        Check(DropCopy.Core.Raw.LibRaw.Available, "libraw.dll loads: " + DropCopy.Core.Raw.LibRaw.Version);
+        if (!DropCopy.Core.Raw.GpuDevelop.Available) { Console.WriteLine("   (no CUDA graphics card: " + DropCopy.Core.Raw.GpuDevelop.FailReason + ")"); return; }
+        foreach (var p in Directory.GetFiles(src, "*", SearchOption.AllDirectories).Where(DropCopy.Core.Raw.RawConverter.IsRaw))
+        {
+            var fr = DropCopy.Core.Raw.LibRaw.Unpack(p);
+            var g = (byte[])DropCopy.Core.Raw.GpuDevelop.Develop(fr, false);
+            var c = (byte[])DropCopy.Core.Raw.CpuDevelop.Develop(fr, false);
+            double sum = 0; int worst = 0;
+            for (int i = 0; i < Math.Min(g.Length, c.Length); i++) { int d = Math.Abs(g[i] - c[i]); sum += d; if (d > worst) worst = d; }
+            double mean = sum / g.Length;
+            Check(g.Length == c.Length && mean < 1.0, $"{Path.GetFileName(p)} {fr.OutWidth}x{fr.OutHeight}: mean difference {mean:0.000} of 255 (largest {worst}) on {DropCopy.Core.Raw.GpuDevelop.DeviceName}");
+        }
+    }
+
+    private static void RawPipeline()
+    {
+        string src = RawSamples(6);
+        if (NoSamples(src)) return;
+        // a large file copied after the photos: they must be converted while it is still on its way
+        MakeFile(Path.Combine(src, "zz-video", "big.bin"), 1536L << 20, 9);
+        string dst = NewDir("raw-dst");
+        var o = new JobOptions(); o.ConvertRaw = true;
+        var p = new ProgressState();
+        int queuedDuringCopy = -1;
+        var watch = new Thread(() =>
+        {
+            while (p.Phase == Phase.Idle || p.Phase == Phase.Scan || p.Phase == Phase.Copy) { queuedDuringCopy = p.ConvertTotal; Thread.Sleep(20); }
+        }) { IsBackground = true };
+        watch.Start();
+        var r = RunJob(src, dst, o, p);
+        string target = Path.Combine(dst, Scanner.TargetNameFor(src));
+        string photos = target + " (JPEG)";
+        var made = Directory.Exists(photos) ? Directory.GetFiles(photos, "*.jpg", SearchOption.AllDirectories) : new string[0];
+        int raws = RawCount(src);
+        string firstCr3 = Path.GetFileNameWithoutExtension(Directory.GetFiles(Path.Combine(src, "DCIM", "CR3"))[0]) + ".jpg";
+        Check(r.FatalError == null && r.Files.All(f => f.Status == FileStatus.Copied), "everything copied, RAW files as they are");
+        Check(made.Length == raws && r.Converted == raws, $"{raws} RAW photos became {made.Length} JPEG in \"{Path.GetFileName(photos)}\" ({r.ConvertEngine}, {ReportWriter.ConvertRate(r)} photos/s)");
+        Check(File.Exists(Path.Combine(photos, "DCIM", "CR3", firstCr3)), "same subfolders as the copy");
+        Check(queuedDuringCopy > 0, $"{queuedDuringCopy} photo(s) were already being made before the copy ended");
+        Check(!Directory.GetFiles(photos, "*" + DropCopy.Core.Raw.RawConverter.TempMark + "*", SearchOption.AllDirectories).Any(), "no temporary files left");
+        var dec = BitmapDecoder.Create(new Uri(made[0]), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        var meta = dec.Frames[0].Metadata as BitmapMetadata;
+        Check(dec.Frames[0].PixelWidth > 2000 && !string.IsNullOrEmpty(meta?.CameraModel), $"a JPEG opens: {dec.Frames[0].PixelWidth}x{dec.Frames[0].PixelHeight}, camera {meta?.CameraModel}, taken {meta?.DateTaken}");
+    }
+
+    private static void RawConvertOnly()
+    {
+        string src = RawSamples(3);
+        if (NoSamples(src)) return;
+        string dst = NewDir("raw-only");
+        var o = new JobOptions(); o.Mode = CopyMode.Convert; o.ConvertMethod = DropCopy.Core.Raw.ConvertMethod.Camera;
+        var r = RunJob(src, dst, o);
+        int raws = RawCount(src);
+        string root = Path.Combine(dst, Scanner.TargetNameFor(src));
+        Check(r.Files.Count == raws && r.Files.All(f => f.Status == FileStatus.Copied), $"only the {raws} RAW photos are in the job, all converted");
+        Check(Directory.GetFiles(root, "*.jpg", SearchOption.AllDirectories).Length == raws && !File.Exists(Path.Combine(root, "DCIM", "note.txt")), "photos in the destination, nothing else copied");
+        Check(Directory.GetFiles(src, "*", SearchOption.AllDirectories).Length == raws + 1, "the source is untouched");
+        var again = RunJob(src, dst, o);
+        Check(again.Files.All(f => f.Status == FileStatus.AlreadyThere), "a second run finds them done and makes nothing again");
+        o.ConvertFormat = DropCopy.Core.Raw.ConvertFormat.Tiff16; o.ConvertMethod = DropCopy.Core.Raw.ConvertMethod.Fast; o.ConvertLongSide = 1600;
+        string tdir = NewDir("raw-tiff");
+        var tif = RunJob(src, tdir, o);
+        var one = Directory.GetFiles(tdir, "*.tif", SearchOption.AllDirectories).First();
+        var td = BitmapDecoder.Create(new Uri(one), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+        Check(tif.Converted == raws && Math.Max(td.PixelWidth, td.PixelHeight) == 1600 && td.Format.BitsPerPixel == 48, $"TIFF 16-bit, long side 1600: {td.PixelWidth}x{td.PixelHeight}, {td.Format}");
     }
 
     private static FileEntry F(JobReport r, string name) => r.Files.Single(f => f.RelativePath.EndsWith(name));
@@ -441,6 +550,23 @@ internal static class Program
                 if (i % 10000 == 9999) Console.WriteLine($"  made {i + 1:N0} files, {total / 1048576.0:0} MB, {sw.Elapsed.TotalSeconds:0} s");
             }
             Console.WriteLine($"DONE: {n:N0} files, {total / 1048576.0:0} MB");
+            return 0;
+        }
+        if (a[1] == "convert")   // bench convert SRC DST Fast|Camera|Best Jpeg|Tiff16|Png [cpu]
+        {
+            if (a.Length > 6 && a[6] == "cpu") DropCopy.Core.Raw.GpuDevelop.ForceOff = true;
+            var files = Directory.GetFiles(a[2]).Where(DropCopy.Core.Raw.RawConverter.IsRaw).ToList();
+            var sw0 = Stopwatch.StartNew();
+            using (var conv = new DropCopy.Core.Raw.RawConverter((DropCopy.Core.Raw.ConvertMethod)Enum.Parse(typeof(DropCopy.Core.Raw.ConvertMethod), a[4]),
+                (DropCopy.Core.Raw.ConvertFormat)Enum.Parse(typeof(DropCopy.Core.Raw.ConvertFormat), a[5]), 92, 0, default))
+            {
+                Console.WriteLine($"  engine: {conv.Engine}, exiftool: {conv.HasExif}, LibRaw {DropCopy.Core.Raw.LibRaw.Version}");
+                foreach (var f in files) conv.Enqueue(f, Path.Combine(a[3], Path.GetFileNameWithoutExtension(f) + DropCopy.Core.Raw.ImageWriter.Extension((DropCopy.Core.Raw.ConvertFormat)Enum.Parse(typeof(DropCopy.Core.Raw.ConvertFormat), a[5]))));
+                conv.Finish(null);
+                foreach (var cr in conv.Results.Where(x => x.Error != null)) Console.WriteLine("  FAILED " + cr.Source + ": " + cr.Error);
+                Console.WriteLine($"  per photo (thread time): unpack {conv.TUnpack / Math.Max(1, conv.Done)} ms, develop {conv.TDevelop / Math.Max(1, conv.Done)} ms, encode {conv.TEncode / Math.Max(1, conv.Done)} ms, exif {conv.TExif / Math.Max(1, conv.Done)} ms");
+                Console.WriteLine($"DONE: {conv.Done} of {files.Count} in {sw0.Elapsed.TotalSeconds:0.0} s = {conv.Done / sw0.Elapsed.TotalSeconds:0.0} photos/s, failed {conv.Failed}");
+            }
             return 0;
         }
         var p = new ProgressState();

@@ -29,6 +29,27 @@ Interface: English, Українська, Español, Русский, Deutsch. Win
 
 The 10x is for many small files on a fast disk, where Explorer loses time on every file and DropCopy copies 8 at once.
 
+## RAW photos, developed on the graphics card
+
+Tick **RAW photos** and every RAW file (CR3, CR2, NEF, ARW, RAF, ORF, RW2, DNG and more) becomes a JPEG, TIFF or PNG
+**while the card is still being copied**: each photo is developed from its fresh copy as soon as robocopy has finished
+it, so the card is read only once and the photos are ready a few seconds after the copy ends. The RAW files are copied
+as they are; the photos go to a folder beside the copy, `DCIM (JPEG)` next to `DCIM`, with the same subfolders, and keep
+the camera's data (date, camera, lens, exposure, orientation). Or choose **Convert RAW** to make photos from folders
+that are already on the disk, without copying anything.
+
+* **Fast**: LibRaw reads the RAW, and the graphics card (any NVIDIA card through its driver, no CUDA toolkit needed)
+  demosaics it, applies white balance, the camera's colour matrix and the sRGB curve. Without an NVIDIA card the
+  processor does the same, more slowly. Colours match LibRaw's own developer.
+* **Camera's JPEG**: the full-size JPEG the camera stored inside the RAW, when it has one (Canon, Nikon, Sony do).
+  Fastest, and it looks exactly like the camera's JPEG.
+* **Best quality**: LibRaw's AHD demosaic on the processor, several times slower.
+* Long side 1080 to 6000 px or full size; JPEG quality; 16-bit TIFF for editing.
+
+24 photos, RTX 3060 and Xeon E5-2678 v3, 29.12.2026: Canon 90D CR3 (32 MP) 3.2 photos a second with
+**Fast**, 7.0 with **Camera's JPEG**; 20 MP DNG 5.6 a second, full-size JPEG with the camera's data. Most of the time goes to LibRaw unpacking the RAW
+on the processor; the graphics card itself takes under 0.1 s a photo.
+
 ## When to use it
 
 * **Unloading SD cards and USB sticks**, especially old ones or ones that "sometimes glitch": a bad block costs one
@@ -44,7 +65,8 @@ where the stick itself is the limit. Explorer is as fast there; DropCopy still g
 ## Install
 
 Download `DropCopy-<version>-setup.exe` from [Releases](../../releases) and run it. It installs for the current user
-(no administrator rights), adds DropCopy to the Start menu and to right-click → **Send to**, and brings FFmpeg along.
+(no administrator rights), adds DropCopy to the Start menu and to right-click → **Send to**, and brings FFmpeg,
+LibRaw and ExifTool along.
 Nothing is downloaded later without asking: the program only offers updates.
 ## How to use
 
@@ -130,3 +152,5 @@ It only **offers**: nothing is downloaded until "Update" is pressed. A new FFmpe
 ## Third-party licenses
 
 FFmpeg is distributed under GPL v3 (gyan.dev build). Its license lies next to `ffmpeg.exe`.
+LibRaw (`libraw.dll`, the official Win64 build from libraw.org) is used under the LGPL 2.1 / CDDL 1.0; its license
+files lie next to it. ExifTool by Phil Harvey (`exiftool\`) is free software under the same terms as Perl.

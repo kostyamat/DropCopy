@@ -1,4 +1,4 @@
-# Renders the three DropCopy screens off-screen into PNGs, to check the design without clicking through it.
+﻿# Renders the three DropCopy screens off-screen into PNGs, to check the design without clicking through it.
 # powershell -STA -File tools\render-ui.ps1 -OutDir <folder> [-Sample <folder to list as a source>] [-Theme dark|light]
 param([Parameter(Mandatory)][string]$OutDir, [string]$Sample = "$PSScriptRoot\..\src", [string]$Lang = "uk")
 $ErrorActionPreference = 'Stop'
@@ -78,6 +78,16 @@ try {
     $btn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent, $btn))
     Pump 800
     Save-View $w "settings-$Lang" 790
+    # RAW photos asked for: the card opens with its choices
+    $w.FindName('AdvancedExpander').IsExpanded = $false
+    $w.FindName('ConvertCheck').IsChecked = $true
+    $w.FindName('SetupView').ScrollToTop()
+    Pump 1500
+    Save-View $w "raw-$Lang" 1450
+    $w.FindName('ConvertRadio').IsChecked = $true
+    Pump 500
+    Save-View $w "rawonly-$Lang" 1450
+    $w.FindName('ConvertCheck').IsChecked = $false; $w.FindName('CopyRadio').IsChecked = $true
     $w.FindName('SetupView').ScrollToTop()
     $w.FindName('RescueRadio').IsChecked = $true; $w.FindName('MoveRadio').IsChecked = $true
     $w.FindName('AdvancedExpander').IsExpanded = $true

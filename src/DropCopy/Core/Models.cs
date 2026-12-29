@@ -4,7 +4,7 @@ using System.Runtime.Serialization;
 
 namespace DropCopy.Core
 {
-    public enum CopyMode { Copy, Move }
+    public enum CopyMode { Copy, Move, Convert }   // Convert: only RAW photos, developed into the destination
 
     /// <summary>What to do with a file robocopy could not read.</summary>
     public enum BadFileMode { Skip, Retry, Rescue }
@@ -27,6 +27,11 @@ namespace DropCopy.Core
         [DataMember] public string ExcludeFiles;     // /XF masks, space separated
         [DataMember] public string ExcludeDirs;      // /XD names, space separated
         [DataMember] public string ExtraArgs;
+        [DataMember] public bool ConvertRaw;                       // copy, and turn each RAW into a photo as soon as it is copied
+        [DataMember] public Raw.ConvertMethod ConvertMethod;
+        [DataMember] public Raw.ConvertFormat ConvertFormat;
+        [DataMember] public int ConvertQuality;                    // JPEG 1-100
+        [DataMember] public int ConvertLongSide;                   // 0: full size
 
         public JobOptions() { Defaults(); }
 
@@ -39,6 +44,7 @@ namespace DropCopy.Core
             Retries = 3; WaitSeconds = 1; Threads = 8; StallSeconds = 60;
             VerifyHash = false; RepairMedia = true; CopyAttributes = true; SkipJunctions = true; Unbuffered = false;
             RemoveEmptySourceDirs = true; ExcludeFiles = ""; ExcludeDirs = ""; ExtraArgs = "";
+            ConvertRaw = false; ConvertMethod = Raw.ConvertMethod.Fast; ConvertFormat = Raw.ConvertFormat.Jpeg; ConvertQuality = 92; ConvertLongSide = 0;
         }
 
         public JobOptions Clone() => (JobOptions)MemberwiseClone();
@@ -73,6 +79,8 @@ namespace DropCopy.Core
         public string RepairedCopy;                      // FFmpeg output, if any
         public string Note;
         public bool SourceDeleted;
+        public string ConvertedTo;                       // the photo made from this RAW
+        public string ConvertError;
         public CopyUnit Unit;
     }
 
@@ -102,7 +110,7 @@ namespace DropCopy.Core
         public readonly System.Threading.ManualResetEventSlim Scanned = new System.Threading.ManualResetEventSlim();   // Files is complete
     }
 
-    public enum Phase { Idle, Scan, Copy, Rescue, Repair, Verify, DeleteSource, Done }
+    public enum Phase { Idle, Scan, Copy, Rescue, Repair, Convert, Verify, DeleteSource, Done }
 
     /// <summary>What the window shows. The engine writes it, the window reads it four times a second.</summary>
     public class ProgressState
@@ -116,6 +124,7 @@ namespace DropCopy.Core
         public long EstimateBytes;              // what the window measured before the start, until the count is done
         public int EstimateFiles;
         public int BadFiles;
+        public int ConvertTotal, ConvertDone, ConvertFailed;   // RAW photos queued / made / failed, also while copying
         public string CurrentFile = "";
         public string Detail = "";          // "re-reading a damaged spot, 12 s"
         public bool DetailIsWarning;
@@ -150,5 +159,9 @@ namespace DropCopy.Core
         public List<string> RobocopyLogs = new List<string>();
         public List<string> DeadDrives = new List<string>();        // drives that stopped answering during the job
         public int HeldReads;                                         // reads Windows still holds on a silent disk
+        public string ConvertEngine;                                  // graphics card name, or CPU; null: no conversion
+        public int Converted, ConvertFailed;
+        public double ConvertSeconds;
+        public List<string> ConvertRoots = new List<string>();       // where the converted photos are
     }
 }
