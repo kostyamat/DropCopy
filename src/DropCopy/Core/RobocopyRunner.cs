@@ -136,7 +136,7 @@ namespace DropCopy.Core
                     {
                         if (Native.GetProcessIoCounters(p.Handle, out var io))
                         {
-                            long written = (long)Math.Min(io.WriteTransferCount, (ulong)unit.BytesToCopy);
+                            long written = unit.Scanned.IsSet ? (long)Math.Min(io.WriteTransferCount, (ulong)unit.BytesToCopy) : (long)io.WriteTransferCount;
                             progress.DoneBytes = bytesBefore + written;
                             ulong moved = io.ReadTransferCount + io.WriteTransferCount + io.OtherOperationCount;
                             if (moved != lastIo) { lastIo = moved; lastMove = DateTime.UtcNow; }
@@ -174,6 +174,7 @@ namespace DropCopy.Core
                     if (fm.Success)
                     {
                         currentFile = fm.Groups[2].Value.Trim();
+                        Seen.Add(currentFile);
                         progress.CurrentFile = currentFile;
                         progress.DoneFiles++;
                         if (!progress.DetailIsWarning || sameErrorCount == 0) progress.Detail = "";
@@ -226,6 +227,9 @@ namespace DropCopy.Core
             else result.ExitCode = 16;
             return result;
         }
+
+        /// <summary>Every file robocopy logged in this run: it copied it, or tried to. Files it found already there it does not log.</summary>
+        public readonly HashSet<string> Seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>robocopy reported at least one ERROR line in this run.</summary>
         public bool SawErrors { get; private set; }

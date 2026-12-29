@@ -99,6 +99,7 @@ namespace DropCopy.Core
         public long BytesToCopy;
         public int ExitCode = -1;
         public string LogPath;
+        public readonly System.Threading.ManualResetEventSlim Scanned = new System.Threading.ManualResetEventSlim();   // Files is complete
     }
 
     public enum Phase { Idle, Scan, Copy, Rescue, Repair, Verify, DeleteSource, Done }
@@ -111,6 +112,9 @@ namespace DropCopy.Core
         public long TotalBytes, DoneBytes;
         public int TotalFiles, DoneFiles;
         public int AlreadyThere;
+        public volatile bool Counting;          // the file list is still being made while robocopy copies
+        public long EstimateBytes;              // what the window measured before the start, until the count is done
+        public int EstimateFiles;
         public int BadFiles;
         public string CurrentFile = "";
         public string Detail = "";          // "re-reading a damaged spot, 12 s"

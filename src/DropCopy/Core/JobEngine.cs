@@ -46,11 +46,23 @@ namespace DropCopy.Core
             Native.SetThreadExecutionState(Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED);
             try
             {
-                var units = retryOnly != null ? PlanRetry(retryOnly) : ScanPhase(items, destination);
-                _report.Files.AddRange(units.SelectMany(u => u.Files));
-                if (!CheckFreeSpace(destination)) return Finish();
+                List<CopyUnit> units;
+                if (retryOnly != null)
+                {
+                    units = PlanRetry(retryOnly);
+                    _report.Files.AddRange(units.SelectMany(u => u.Files));
+                    foreach (var u in units) u.Scanned.Set();
+                    if (!CheckFreeSpace(destination)) return Finish();
+                    Begin(Phase.Copy, _o.Mode == CopyMode.Move ? Loc.T("Job.MovingCopying") : Loc.T("Job.Copying"), units.Sum(u => u.BytesToCopy), units.Sum(u => u.Files.Count));
+                }
+                else
+                {
+                    units = StartCounting(items, destination);
+                    if (units == null) return Finish();
+                }
 
                 CopyPhase(units);
+                _scanStop?.Cancel();
                 if (_o.BadMode == BadFileMode.Rescue) RescuePhase();
                 if (_o.BadMode == BadFileMode.Rescue && _o.RepairMedia) RepairPhase();
                 if (_o.VerifyHash) VerifyPhase();
@@ -58,8 +70,12 @@ namespace DropCopy.Core
             }
             catch (OperationCanceledException)
             {
-                _report.Cancelled = true;
-                _p.AddEvent(Loc.T("Ev.Cancelled"));
+                // stopped by the user, or by the count finding there is no room at the destination
+                if (_ct.IsCancellationRequested || _report.FatalError == null)
+                {
+                    _report.Cancelled = true;
+                    _p.AddEvent(Loc.T("Ev.Cancelled"));
+                }
             }
             catch (Exception ex)
             {
@@ -68,6 +84,8 @@ namespace DropCopy.Core
             }
             finally
             {
+                _scanStop?.Cancel();
+                _p.Counting = false;
                 Native.SetThreadExecutionState(Native.ES_CONTINUOUS);
             }
             return Finish();
@@ -100,24 +118,106 @@ namespace DropCopy.Core
 
         // ---------------------------------------------------------------- scan
 
-        private List<CopyUnit> ScanPhase(IList<SourceItem> items, string destination)
+        private CancellationTokenSource _scanStop;    // ends the background count
+        private CancellationTokenSource _copyStop;    // stops robocopy when the count finds no room
+
+        /// <summary>
+        /// Plans the robocopy runs without walking any folder, so the copy starts at once, and lists the files
+        /// on a background thread while robocopy is already copying. The totals grow while it counts; the window
+        /// shows what it measured before the start until the count is done.
+        /// </summary>
+        private List<CopyUnit> StartCounting(IList<SourceItem> items, string destination)
         {
-            Begin(Phase.Scan, Loc.T("Job.Counting"), 0, 0);
+            Begin(Phase.Copy, _o.Mode == CopyMode.Move ? Loc.T("Job.MovingCopying") : Loc.T("Job.Copying"), 0, 0);
             _p.AlreadyThere = 0;
-            List<CopyUnit> units = null;
-            var outcome = Guard.Run(tok => units = new Scanner(_o).Plan(items, destination, _report, _p, tok),
-                () => _p.TotalFiles + _p.TotalBytes + _report.SkippedFolders.Count, Stall, _ct, _isPaused,
-                s => { _p.DetailIsWarning = true; _p.Detail = Loc.F("Det.StalledNoFile", s); }, out var err);
-            if (outcome == Guard.Outcome.Cancelled) throw new OperationCanceledException();
-            if (outcome == Guard.Outcome.Stalled) throw new Exception(Loc.F("Ev.ScanStalled", string.Join(", ", items.Select(i => i.Path))));
-            if (err != null) throw err;
-            _p.Detail = ""; _p.DetailIsWarning = false;
-            foreach (var s in _report.SkippedFolders) _p.AddEvent(Loc.F("Ev.FolderUnreadable", s));
-            _p.AddEvent(Loc.F("Ev.ToCopy", Fmt.Files(_p.TotalFiles - _p.AlreadyThere), Fmt.Bytes(_p.TotalBytes)) +
-                        (_p.AlreadyThere > 0 ? Loc.F("Ev.ToCopyThere", Fmt.Files(_p.AlreadyThere)) : ""));
+            _p.EstimateBytes = items.Sum(i => i.Bytes);
+            _p.EstimateFiles = items.Sum(i => i.Files);
+            var units = new Scanner(_o).PlanUnits(items, destination);
+
+            long free;
+            try
+            {
+                Directory.CreateDirectory(destination);
+                free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(destination))).AvailableFreeSpace;
+            }
+            catch (Exception ex)
+            {
+                _report.FatalError = Loc.F("Ev.DestUnavailable", ex.Message);
+                _p.AddEvent(_report.FatalError);
+                return null;
+            }
+            // nothing of it at the destination yet and it surely does not fit: say so before copying anything
+            bool nothingThere = units.All(u => u.FileNames == null ? !Directory.Exists(u.TargetDir)
+                                                                   : u.FileNames.All(n => !File.Exists(Path.Combine(u.TargetDir, n))));
+            if (nothingThere && _p.EstimateBytes > free)
+            {
+                _report.FatalError = Loc.F("Ev.NoSpace", Fmt.Bytes(_p.EstimateBytes), Fmt.Bytes(free));
+                _p.AddEvent(_report.FatalError);
+                return null;
+            }
+
+            _p.Counting = true;
+            _scanStop = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            _copyStop = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            var tok = _scanStop.Token;
+            new Thread(() =>
+            {
+                bool complete = false;
+                try
+                {
+                    var scanner = new Scanner(_o);
+                    foreach (var u in units) scanner.Fill(u, _report, _p, tok);
+                    complete = true;
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { _p.AddEvent(Loc.F("Ev.Error", ex.Message)); }
+                finally
+                {
+                    foreach (var u in units) u.Scanned.Set();   // whatever happened, nobody waits for it any more
+                    _p.Counting = false;
+                }
+                if (!complete) return;
+
+                lock (_report.SkippedFolders) foreach (var s in _report.SkippedFolders) _p.AddEvent(Loc.F("Ev.FolderUnreadable", s));
+                _p.AddEvent(Loc.F("Ev.ToCopy", Fmt.Files(_p.TotalFiles - _p.AlreadyThere), Fmt.Bytes(_p.TotalBytes)) +
+                            (_p.AlreadyThere > 0 ? Loc.F("Ev.ToCopyThere", Fmt.Files(_p.AlreadyThere)) : ""));
+                // the full count: does the rest fit?
+                try
+                {
+                    long left = _p.TotalBytes - _p.DoneBytes;
+                    long freeNow = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(destination))).AvailableFreeSpace;
+                    if (left > freeNow + (64L << 20))
+                    {
+                        _report.FatalError = Loc.F("Ev.NoSpace", Fmt.Bytes(left), Fmt.Bytes(freeNow));
+                        _p.AddEvent(_report.FatalError);
+                        _copyStop.Cancel();
+                    }
+                }
+                catch { }
+            }) { IsBackground = true, Name = "count" }.Start();
             return units;
         }
 
+        /// <summary>Waits until the file list of a run is complete. A count stuck on a silent disk is not waited for.</summary>
+        private void WaitCounted(CopyUnit unit, string drive)
+        {
+            var lastMove = DateTime.UtcNow;
+            long last = -1;
+            while (!unit.Scanned.Wait(250))
+            {
+                if (_ct.IsCancellationRequested || _dead.Contains(drive)) return;
+                long now = _p.TotalFiles;
+                if (now != last) { last = now; lastMove = DateTime.UtcNow; }
+                int silent = (int)(DateTime.UtcNow - lastMove).TotalSeconds;
+                _p.Detail = Loc.T("Job.Counting"); _p.DetailIsWarning = false;
+                if (silent >= Stall)
+                {
+                    _p.AddEvent(Loc.F("Ev.ScanStalled", unit.SourceDir));
+                    MarkDead(drive);
+                    return;
+                }
+            }
+        }
         private List<CopyUnit> PlanRetry(IList<FileEntry> files)
         {
             Begin(Phase.Scan, Loc.T("Job.PreparingRetry"), 0, 0);
@@ -175,22 +275,25 @@ namespace DropCopy.Core
 
         private void CopyPhase(List<CopyUnit> units)
         {
-            var pending = _report.Files.Where(f => f.Status == FileStatus.Pending).ToList();
-            Begin(Phase.Copy, _o.Mode == CopyMode.Move ? Loc.T("Job.MovingCopying") : Loc.T("Job.Copying"), pending.Sum(f => f.Size), pending.Count);
-
+            var stop = _copyStop?.Token ?? _ct;
             int retries = _o.BadMode == BadFileMode.Retry ? Math.Max(0, _o.Retries) : 0;
             long bytesBefore = 0;
             int filesBefore = 0;
             foreach (var unit in units)
             {
                 WaitIfPaused();
-                var todo = unit.Files.Where(f => f.Status == FileStatus.Pending).ToList();
-                if (todo.Count == 0) continue;
+                if (stop.IsCancellationRequested) throw new OperationCanceledException();
+                if (unit.Scanned.IsSet && unit.Files.All(f => f.Status == FileStatus.AlreadyThere))
+                {
+                    filesBefore += unit.Files.Count; _p.DoneFiles = filesBefore;
+                    continue;
+                }
                 string drive = DriveOf(unit.SourceDir);
 
                 var started = DateTime.UtcNow;
                 var errors = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
                 var stuck = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // files robocopy took up
                 bool dead = _dead.Contains(drive), cancelled = false;
                 int silentWithoutFile = 0;
 
@@ -199,15 +302,16 @@ namespace DropCopy.Core
                 while (!dead)
                 {
                     var runner = new RobocopyRunner();
-                    var r = runner.Run(unit, _o, retries, _oneThread, stuck, _p, bytesBefore, _ct, _isPaused);
+                    var r = runner.Run(unit, _o, retries, _oneThread, stuck, _p, bytesBefore, stop, _isPaused);
+                    seen.UnionWith(runner.Seen);
                     _report.CommandLine = "robocopy " + runner.LastArguments.Replace(unit.LogPath, "…");
                     _report.RobocopyLogs.Add(unit.LogPath);
                     foreach (var kv in runner.Errors) errors[kv.Key] = kv.Value;
                     if (runner.Errors.Values.Any(v => ErrorCodes.IsMediaDamage(v.Key))) MarkDamaged(drive);
-                    if (r.ExitCode >= 16 && !r.Stalled && !_ct.IsCancellationRequested) _p.AddEvent(Loc.F("Ev.RobocopyExit", r.ExitCode, unit.SourceDir));
+                    if (r.ExitCode >= 16 && !r.Stalled && !stop.IsCancellationRequested) _p.AddEvent(Loc.F("Ev.RobocopyExit", r.ExitCode, unit.SourceDir));
 
-                    if (r.Held != null && !WaitForDisk(r.Held, drive)) { dead = !_ct.IsCancellationRequested; cancelled = _ct.IsCancellationRequested; break; }
-                    if (_ct.IsCancellationRequested) { cancelled = true; break; }
+                    if (r.Held != null && !WaitForDisk(r.Held, drive)) { dead = !stop.IsCancellationRequested; cancelled = stop.IsCancellationRequested; break; }
+                    if (stop.IsCancellationRequested) { cancelled = true; break; }
                     if (!r.Stalled) break;
 
                     MarkDamaged(drive);
@@ -221,9 +325,23 @@ namespace DropCopy.Core
                 }
                 if (dead) MarkDead(drive);
 
+                WaitCounted(unit, drive);
+                FileEntry[] todo;
+                lock (unit.Files) todo = unit.Files.ToArray();
                 foreach (var e in todo)
                 {
-                    if (TargetMatches(e)) { e.Status = FileStatus.Copied; continue; }
+                    // the count looked at the destination while robocopy was copying into it: robocopy's log decides
+                    if (TargetMatches(e))
+                    {
+                        bool countedThere = e.Status == FileStatus.AlreadyThere;
+                        e.Status = seen.Contains(e.Source) || !countedThere ? FileStatus.Copied : FileStatus.AlreadyThere;
+                        if (countedThere && e.Status == FileStatus.Copied)
+                        {
+                            // robocopy was there first: its bytes belong to the copy after all
+                            unit.BytesToCopy += e.Size; lock (_p) { _p.TotalBytes += e.Size; _p.AlreadyThere--; }
+                        }
+                        continue;
+                    }
                     RemovePartialCopy(e, started);
                     if (stuck.Contains(e.Source, StringComparer.OrdinalIgnoreCase))
                     {
@@ -245,10 +363,10 @@ namespace DropCopy.Core
                 }
 
                 bytesBefore += unit.BytesToCopy;
-                filesBefore += todo.Count;
+                filesBefore += todo.Length;
                 _p.DoneBytes = bytesBefore;
                 _p.DoneFiles = filesBefore;
-                _p.BadFiles = _report.Files.Count(f => f.Status == FileStatus.Failed);
+                lock (_report.Files) _p.BadFiles = _report.Files.Count(f => f.Status == FileStatus.Failed);
                 _p.Detail = ""; _p.DetailIsWarning = false;
                 if (cancelled) throw new OperationCanceledException();
             }
@@ -371,7 +489,8 @@ namespace DropCopy.Core
                 before += e.Size;
                 _p.DoneBytes = before;
                 _p.DoneFiles++;
-            }            _p.BadFiles = _report.Files.Count(f => f.Status == FileStatus.Failed || f.Status == FileStatus.Rescued);
+            }
+            _p.BadFiles = _report.Files.Count(f => f.Status == FileStatus.Failed || f.Status == FileStatus.Rescued);
         }
 
         private void RepairPhase()

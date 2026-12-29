@@ -8,8 +8,8 @@ using System.Threading;
 namespace DropCopy.Core
 {
     /// <summary>
-    /// Lists every file robocopy is going to copy, with the same exclusions, so that the
-    /// program knows the totals before the copy starts and can check each file afterwards.
+    /// Lists every file robocopy is going to copy, with the same exclusions, so that the program knows the
+    /// totals and can check each file afterwards. It runs next to robocopy, not before it.
     /// </summary>
     public class Scanner
     {
@@ -71,39 +71,66 @@ namespace DropCopy.Core
         /// <summary>Builds the robocopy runs and the full file list for a destination.</summary>
         public List<CopyUnit> Plan(IList<SourceItem> items, string destination, JobReport report, ProgressState progress, CancellationToken ct)
         {
+            var units = PlanUnits(items, destination);
+            foreach (var u in units) Fill(u, report, progress, ct);
+            return units;
+        }
+
+        /// <summary>The robocopy runs only, without walking any folder: robocopy can start at once.</summary>
+        public List<CopyUnit> PlanUnits(IList<SourceItem> items, string destination)
+        {
             var units = new List<CopyUnit>();
             var loose = new Dictionary<string, CopyUnit>(StringComparer.OrdinalIgnoreCase);
-
             foreach (var item in items)
             {
-                ct.ThrowIfCancellationRequested();
                 if (item.IsFile)
                 {
-                    var fi = new FileInfo(item.Path);
-                    string dir = fi.DirectoryName;
+                    string dir = Path.GetDirectoryName(Path.GetFullPath(item.Path));
                     if (!loose.TryGetValue(dir, out var unit) || CommandLength(unit) > 24000)
                     {
                         unit = new CopyUnit { SourceDir = dir, TargetDir = destination, FileNames = new List<string>(), Item = item };
                         loose[dir] = unit;
                         units.Add(unit);
                     }
-                    unit.FileNames.Add(fi.Name);
-                    AddFile(unit, fi, fi.Name, Path.Combine(destination, fi.Name), progress);
+                    unit.FileNames.Add(Path.GetFileName(item.Path));
                 }
                 else
                 {
                     string src = Path.GetFullPath(item.Path).TrimEnd('\\');
                     if (src.EndsWith(":")) src += "\\";
-                    var unit = new CopyUnit { SourceDir = src, TargetDir = Path.Combine(destination, item.TargetName), Item = item };
-                    units.Add(unit);
-                    Walk(src, "", ct,
-                        (fi, rel) => AddFile(unit, fi, rel, Path.Combine(unit.TargetDir, rel), progress),
-                        (dir, error) => { lock (report.SkippedFolders) report.SkippedFolders.Add(dir + " — " + error); });
+                    units.Add(new CopyUnit { SourceDir = src, TargetDir = Path.Combine(destination, item.TargetName), Item = item });
                 }
             }
             return units;
         }
 
+        /// <summary>Lists the files of one run (it may already be running) and adds them to the report.</summary>
+        public void Fill(CopyUnit unit, JobReport report, ProgressState progress, CancellationToken ct)
+        {
+            try
+            {
+                if (unit.FileNames != null)
+                {
+                    foreach (var name in unit.FileNames)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var fi = new FileInfo(Path.Combine(unit.SourceDir, name));
+                        if (fi.Exists) AddFile(unit, fi, name, Path.Combine(unit.TargetDir, name), progress);
+                    }
+                }
+                else
+                {
+                    Walk(unit.SourceDir, "", ct,
+                        (fi, rel) => AddFile(unit, fi, rel, Path.Combine(unit.TargetDir, rel), progress),
+                        (dir, error) => { lock (report.SkippedFolders) report.SkippedFolders.Add(dir + " — " + error); });
+                }
+            }
+            finally
+            {
+                lock (report.Files) report.Files.AddRange(unit.Files);
+                unit.Scanned.Set();
+            }
+        }
         private static int CommandLength(CopyUnit u) => u.FileNames.Sum(n => n.Length + 3) + u.SourceDir.Length * 2;
 
         private void AddFile(CopyUnit unit, FileInfo fi, string rel, string target, ProgressState progress)
@@ -126,12 +153,15 @@ namespace DropCopy.Core
                     e.Status = FileStatus.AlreadyThere;
             }
             catch { }
-            unit.Files.Add(e);
+            lock (unit.Files) unit.Files.Add(e);
             if (e.Status != FileStatus.AlreadyThere) unit.BytesToCopy += e.Size;
 
-            progress.TotalFiles++;
-            if (e.Status == FileStatus.AlreadyThere) progress.AlreadyThere++;
-            else progress.TotalBytes += e.Size;
+            lock (progress)   // the copy thread corrects these too
+            {
+                progress.TotalFiles++;
+                if (e.Status == FileStatus.AlreadyThere) progress.AlreadyThere++;
+                else progress.TotalBytes += e.Size;
+            }
         }
 
         public static bool SameTime(DateTime a, DateTime b) => Math.Abs((a - b).TotalSeconds) <= TimeToleranceSeconds;

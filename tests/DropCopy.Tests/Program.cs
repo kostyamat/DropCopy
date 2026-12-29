@@ -33,6 +33,7 @@ internal static class Program
         Run("a file the disk hangs on is skipped, the rest is copied", HangSkip);
         Run("cancel while the disk hangs returns at once", HangCancel);
         Run("rescue mode survives a file that hangs", HangRescue);
+        Run("many small files: copying starts before the count ends", CopyWhileCounting);
 
         Console.WriteLine();
         Console.WriteLine($"=== {_passed} passed, {_failed} failed ===");
@@ -365,6 +366,58 @@ internal static class Program
             Check(F(r, "c3-hangs.bin").Status != FileStatus.Copied, "the hanging file is not passed off as copied");
         }
         finally { hold.Dispose(); }
+    }
+
+    private static void CopyWhileCounting()
+    {
+        string src = NewDir("many-src"), dst = NewDir("many-dst");
+        string target = Path.Combine(dst, "many-src");
+        const int dirs = 400, perDir = 100;
+        var body = new byte[200];
+        var stamp = new DateTime(2024, 5, 17, 10, 30, 0, DateTimeKind.Utc);
+        for (int d = 0; d < dirs; d++)
+        {
+            string dir = Path.Combine(src, "d" + d.ToString("000"));
+            Directory.CreateDirectory(dir);
+            for (int i = 0; i < perDir; i++)
+            {
+                string fp = Path.Combine(dir, "f" + i + ".txt");
+                body[0] = (byte)d; body[1] = (byte)i;
+                File.WriteAllBytes(fp, body);
+                File.SetLastWriteTimeUtc(fp, stamp);
+            }
+        }
+        // part of it is already at the destination
+        for (int d = 0; d < 5; d++)
+        {
+            Directory.CreateDirectory(Path.Combine(target, "d" + d.ToString("000")));
+            for (int i = 0; i < perDir; i++)
+                File.Copy(Path.Combine(src, "d" + d.ToString("000"), "f" + i + ".txt"), Path.Combine(target, "d" + d.ToString("000"), "f" + i + ".txt"));
+        }
+
+        var p = new ProgressState();
+        bool overlap = false, done = false;
+        var watch = new Thread(() =>
+        {
+            while (!Volatile.Read(ref done))
+            {
+                if (p.Counting && p.Phase == Phase.Copy && Directory.Exists(target) &&
+                    Directory.EnumerateDirectories(target).Count() > 5) { overlap = true; return; }
+                Thread.Sleep(5);
+            }
+        }) { IsBackground = true };
+        watch.Start();
+        var sw = Stopwatch.StartNew();
+        var item = new SourceItem { Path = src, TargetName = "many-src", Files = dirs * perDir, Bytes = dirs * perDir * 200L };
+        var r = new JobEngine(new JobOptions { BadMode = BadFileMode.Skip, Threads = 8 }, p, default, () => false).Run(new[] { item }, dst);
+        Volatile.Write(ref done, true);
+        Console.WriteLine($"     {r.Files.Count} files in {sw.Elapsed.TotalSeconds:0.0} s, fatal: {r.FatalError ?? "none"}");
+        Check(overlap, "robocopy was already copying while the files were still being counted");
+        Check(r.Files.Count == dirs * perDir, $"every file is in the report ({r.Files.Count})");
+        Check(r.Files.Count(f => f.Status == FileStatus.AlreadyThere) == 5 * perDir, $"the files that were there already are reported as such ({r.Files.Count(f => f.Status == FileStatus.AlreadyThere)})");
+        Check(r.Files.Count(f => f.Status == FileStatus.Copied) == (dirs - 5) * perDir, $"the rest is copied ({r.Files.Count(f => f.Status == FileStatus.Copied)})");
+        Check(p.TotalFiles == dirs * perDir && p.TotalBytes == (dirs - 5) * perDir * 200L, $"totals are exact once counted ({p.TotalFiles} files, {p.TotalBytes} bytes)");
+        Check(Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).Count() == dirs * perDir, "all files are at the destination");
     }
 
     private static void Naming()

@@ -15,7 +15,10 @@ Interface languages: English, Українська, Español, Русский, De
    * **Rescue**: like ddrescue. A fast pass in 1 MB blocks first, then the damaged spots are re-read sector by sector.
      What never reads is filled with zeros in the copy, and the exact ranges go to the report.
      Rescued video, audio and photos (JPEG) then go through **FFmpeg**, and a `*.repaired.*` copy appears next to them.
-4. While it runs you see size, file count, speed, time left, the current file and what happens at a bad spot.
+4. Copying starts at once: the files are counted next to robocopy, not before it, so 300,000 small files do not
+   mean minutes of "counting" first. Until the count is done the totals are the ones measured when the folder was
+   dropped, shown as "~". While it runs you see size, file count, speed, time left, the current file and what
+   happens at a bad spot.
    Pause and Cancel buttons are there. The PC does not go to sleep while copying.
 5. At the end there is a report: copied / already there / not copied / rescued / deleted from the source, with the list of problem files.
    It can be saved (txt, or csv for Excel), and the problem files can be run again. Every report is also kept in `%APPDATA%\DropCopy\reports`.

@@ -299,3 +299,4 @@ Rep.DiskDead = Stopped answering: {0}
 Rep.Held = Windows still holds {0} read(s) of the silent disk. Unplug it, or wait: they end by themselves.
 Adv.Stall = Skip a file the disk does not answer on for, seconds
 Adv.StallSub = a damaged disk can hold one read for minutes; the file goes to the report, everything else is copied
+Run.OfAbout = {0} of ~{1}

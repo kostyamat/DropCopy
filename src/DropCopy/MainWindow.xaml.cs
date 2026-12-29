@@ -451,8 +451,7 @@ namespace DropCopy
         private void PlanPhases(JobOptions o)
         {
             _plannedPhases.Clear();
-            _plannedPhases.Add(Phase.Scan);
-            _plannedPhases.Add(Phase.Copy);
+            _plannedPhases.Add(Phase.Copy);   // the count runs next to the copy, not before it
             if (o.BadMode == BadFileMode.Rescue) _plannedPhases.Add(Phase.Rescue);
             if (o.BadMode == BadFileMode.Rescue && o.RepairMedia && Ffmpeg.Find() != null) _plannedPhases.Add(Phase.Repair);
             if (o.VerifyHash) _plannedPhases.Add(Phase.Verify);
@@ -482,7 +481,12 @@ namespace DropCopy
             }
 
             PhaseTitle.Text = (_paused ? Loc.T("Run.PausedPrefix") + " · " : "") + (string.IsNullOrEmpty(p.PhaseText) ? PhaseName(phase) : p.PhaseText);
-            long total = p.TotalBytes, done = Math.Min(p.DoneBytes, p.TotalBytes);
+            bool counting = p.Counting;
+            // until the count is done the totals still grow: show what the window measured before the start
+            long total = counting ? Math.Max(p.TotalBytes, p.EstimateBytes) : p.TotalBytes;
+            int totalFiles = counting ? Math.Max(p.TotalFiles, p.EstimateFiles) : p.TotalFiles;
+            long done = Math.Min(p.DoneBytes, total);
+            string of = counting ? "Run.OfAbout" : "Run.Of";
             if (phase == Phase.Scan)
             {
                 MainProgress.IsIndeterminate = true;
@@ -494,11 +498,11 @@ namespace DropCopy
             else
             {
                 MainProgress.IsIndeterminate = false;
-                double frac = total > 0 ? (double)done / total : (p.TotalFiles > 0 ? (double)p.DoneFiles / p.TotalFiles : 1);
+                double frac = total > 0 ? (double)done / total : (totalFiles > 0 ? (double)Math.Min(p.DoneFiles, totalFiles) / totalFiles : counting ? 0 : 1);
                 MainProgress.Value = frac * 1000;
                 PercentText.Text = ((int)(frac * 100)).ToString() + " %";
-                VolumeValue.Text = Loc.F("Run.Of", Fmt.Bytes(done), Fmt.Bytes(total));
-                FilesValue.Text = Loc.F("Run.Of", Fmt.Count(Math.Min(p.DoneFiles, p.TotalFiles)), Fmt.Count(p.TotalFiles));
+                VolumeValue.Text = Loc.F(of, Fmt.Bytes(done), Fmt.Bytes(total));
+                FilesValue.Text = Loc.F(of, Fmt.Count(Math.Min(p.DoneFiles, totalFiles)), Fmt.Count(totalFiles));
                 double bps = _paused ? 0 : _speed.Add(done);
                 SpeedValue.Text = _paused ? Loc.T("Run.Paused") : Fmt.Speed(bps);
                 EtaValue.Text = bps > 0 && total > done ? "~" + Fmt.Duration(TimeSpan.FromSeconds((total - done) / bps)) : "—";
@@ -515,6 +519,7 @@ namespace DropCopy
             DetailIcon.Foreground = (Brush)FindResource(p.DetailIsWarning ? "WarnBrush" : "AccentBrush");
 
             var parts = new List<string>();
+            if (counting) parts.Add(Loc.T("Foot.Counting"));
             if (p.AlreadyThere > 0) parts.Add(Loc.F("Run.AlreadyThere", Fmt.Files(p.AlreadyThere)));
             if (p.BadFiles > 0) parts.Add(Loc.F("Run.Problems", Fmt.Files(p.BadFiles)));
             CountersText.Text = string.Join(" · ", parts);
