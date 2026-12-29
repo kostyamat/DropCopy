@@ -1,10 +1,51 @@
 # DropCopy
 
-Copy and move folders (SD cards, USB sticks, disk to disk) with the **robocopy** built into Windows:
-live progress, rescue of damaged files, and a check of every copy before the source is deleted.
+**Copy and move big folders on Windows ten times faster than Explorer, and never lose a file on a bad card or a dying disk.**
 
-Interface languages: English, Українська, Español, Русский, Deutsch (switch with the globe button at the top).
+Drop a folder on the window, pick where to, press Copy. DropCopy drives **robocopy**, the copy engine built into
+Windows, and adds what robocopy lacks: a clear window, live progress, rescue of damaged files, a check of every copy,
+and a report of what happened to each file.
 
+Interface: English, Українська, Español, Русский, Deutsch. Windows 10 (1903+) and 11, nothing else to install.
+
+| Setup | Copying | Report |
+|---|---|---|
+| ![Setup](docs/setup.png) | ![Copying](docs/run.png) | ![Report](docs/report.png) |
+
+## What you gain over Explorer
+
+| | Explorer | DropCopy |
+|---|---|---|
+| 100,000 small files (3.1 GB), NVMe to NVMe | **10 min 39 s** | **1 min 01 s** |
+| Before the first byte is copied | counts every file first | starts at once (0.4 s) |
+| An unreadable file | stops and waits for you to click Retry / Skip | skips it, copies the rest, lists it in the report |
+| A disk that hangs on a bad spot | the window freezes, often until a restart | counts the silence, skips that file after 60 s, Cancel works at once |
+| A damaged photo or video | not copied at all | **Rescue**: every readable byte is saved, zeros in place of bad blocks, then FFmpeg repairs the file |
+| Move (cut and paste) | deletes the source right after copying | deletes only files whose copy was checked; never deletes from a damaged disk |
+| Check of the copy | none | size and date always, SHA-256 if you want |
+| Interrupted at 70 % | starts again from zero | runs again and copies only what is missing |
+| At the end | nothing | report: copied, already there, not copied and why; save as txt or csv, retry problem files |
+| Paths over 260 characters, dates and attributes | often fail or get lost | kept |
+
+The 10x is for many small files on a fast disk, where Explorer loses time on every file and DropCopy copies 8 at once.
+
+## When to use it
+
+* **Unloading SD cards and USB sticks**, especially old ones or ones that "sometimes glitch": a bad block costs one
+  file, not the whole copy, and a damaged video is usually saved with one short glitch instead of lost.
+* **Rescuing data from a dying disk**: it reads each spot once, skips what hangs, never writes to the source.
+* **Moving archives** from disk to disk with the source deleted only after the copy is checked.
+* **Big trees**: photo libraries, projects, backups with hundreds of thousands of files.
+* **Long copies you do not watch**: it never stops to ask, and the report tells you in the morning what happened.
+
+When it gives little: a few large files (films, disk images) from a healthy disk, or a slow USB stick or SD card,
+where the stick itself is the limit. Explorer is as fast there; DropCopy still gives the check and the report.
+
+## Install
+
+Download `DropCopy-<version>-setup.exe` from [Releases](../../releases) and run it. It installs for the current user
+(no administrator rights), adds DropCopy to the Start menu and to right-click → **Send to**, and brings FFmpeg along.
+Nothing is downloaded later without asking: the program only offers updates.
 ## How to use
 
 1. Drop a folder (several, or files) onto the DropCopy window, onto its shortcut, or right-click → Send to → DropCopy.
@@ -28,16 +69,10 @@ Interface languages: English, Українська, Español, Русский, De
 **only the checked** files → remove folders that became empty. Damaged, rescued, "read on re-reads" and unchecked files
 stay on the source. Right before deletion every file is compared with its copy once more.
 
-### Measured against Explorer
-100,000 files of 1-64 KB (3.1 GB) in 1,000 folders, C: to C: (NVMe), Xeon E5-2678 v3, 29.12.2026:
-
-| | time | first byte |
-|---|---|---|
-| Explorer (Shell copy, as drag and drop) | 10 min 39 s | |
-| DropCopy, default settings (8 threads) | 1 min 01 s / 1 min 05 s | after 0.4 s |
-
-Every file arrived, no errors. On a USB stick or SD card the stick itself is the limit and the gain is smaller.
-`tests\DropCopy.Tests.exe bench make DIR 100000` and `bench copy SRC DST` repeat it.
+### Measuring it yourself
+`tests\DropCopy.Tests.exe bench make DIR 100000` makes 100,000 files of 1-64 KB; `bench copy SRC DST` copies them with
+the default settings and prints the time. The table above: C: to C: (NVMe), Xeon E5-2678 v3, 32 GB RAM, 29.12.2026,
+two DropCopy runs (61 s and 65 s) against Explorer's copy engine (Shell CopyHere, as drag and drop); every file arrived.
 
 ### A disk that stops answering
 A failing disk can hold a single read for minutes (the controller retries, the AHCI or USB bridge resets), and Windows
