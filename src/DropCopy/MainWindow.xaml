@@ -268,6 +268,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition />
                                     <RowDefinition />
+                                    <RowDefinition />
                                 </Grid.RowDefinitions>
                                 <StackPanel Margin="0,0,24,8">
                                     <TextBlock Text="{DynamicResource L.Adv.Threads}" />
@@ -286,6 +287,15 @@
                                     <Button x:Name="WaitMinus" Content="−" Padding="10,3" />
                                     <TextBlock x:Name="WaitText" Text="1" Width="34" TextAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
                                     <Button x:Name="WaitPlus" Content="+" Padding="10,3" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="2" Margin="0,0,24,8">
+                                    <TextBlock Text="{DynamicResource L.Adv.Stall}" />
+                                    <TextBlock Text="{DynamicResource L.Adv.StallSub}" Style="{StaticResource Sub}" FontSize="12" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="StallMinus" Content="−" Padding="10,3" />
+                                    <TextBlock x:Name="StallText" Text="60" Width="34" TextAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                    <Button x:Name="StallPlus" Content="+" Padding="10,3" />
                                 </StackPanel>
                             </Grid>
                             <CheckBox x:Name="AttrCheck" Content="{DynamicResource L.Adv.Attr}" />

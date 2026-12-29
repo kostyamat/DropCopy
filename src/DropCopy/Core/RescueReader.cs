@@ -17,20 +17,27 @@ namespace DropCopy.Core
     {
         private const int BigBlock = 1024 * 1024;
         private const int Sector = 4096;
-        private const int ReadTimeoutSeconds = 30;
+        private const int SlowReadSeconds = 5;        // a read that fails this slowly is a hanging zone, not a bad sector
+        private const int MaxSkip = 64 * 1024 * 1024;   // pass 1 jumps over a hanging zone, up to this far at a time
+        private const int PassTwoMinutes = 10;          // sector by sector per file, at most this long
 
         private readonly ProgressState _progress;
-        private readonly CancellationToken _ct;
         private readonly Func<bool> _isPaused;
+        private readonly int _readTimeoutSeconds;
+        private CancellationToken _ct;
 
-        public RescueReader(ProgressState progress, CancellationToken ct, Func<bool> isPaused)
+        /// <summary>Counts finished reads, good or bad: the job knows the reader is alive while it moves.</summary>
+        public long Heartbeat;
+
+        public RescueReader(ProgressState progress, Func<bool> isPaused, int readTimeoutSeconds)
         {
-            _progress = progress; _ct = ct; _isPaused = isPaused;
+            _progress = progress; _isPaused = isPaused; _readTimeoutSeconds = Math.Max(3, readTimeoutSeconds);
         }
 
         /// <summary>Returns true if the copy was written. Fills e.BadRanges and e.UnreadableBytes.</summary>
-        public bool Rescue(FileEntry e, int sectorRetries, long bytesBefore)
+        public bool Rescue(FileEntry e, int sectorRetries, long bytesBefore, CancellationToken ct)
         {
+            _ct = ct;
             string part = e.Target + ".dropcopy-part";
             Directory.CreateDirectory(Path.GetDirectoryName(e.Target));
 
@@ -56,35 +63,55 @@ namespace DropCopy.Core
                     {
                         dst.SetLength(e.Size);   // unwritten parts read back as zeros
 
-                        // pass 1: big blocks, step over failures
-                        for (long off = 0; off < e.Size; off += BigBlock)
+                        // pass 1: big blocks, step over failures; after a slow failure jump further each time
+                        long skip = 0;
+                        for (long off = 0; off < e.Size; )
                         {
                             WaitIfPaused();
                             int want = (int)Math.Min(BigBlock, e.Size - off);
                             _progress.CurrentFile = e.Source;
+                            var t0 = DateTime.UtcNow;
                             if (ReadAt(src, off, buffer, Align(want), out int got, out int err) && got >= want)
                             {
                                 Marshal.Copy(buffer, managed, 0, want);
                                 dst.Position = off; dst.Write(managed, 0, want);
+                                skip = 0;
+                                off += want;
                             }
                             else
                             {
-                                bad.Add(new KeyValuePair<long, long>(off, want));
                                 _progress.DetailIsWarning = true;
                                 _progress.Detail = Loc.F("Det.BadBlockAt", Fmt.Bytes(off), ErrorCodes.Describe(err));
+                                long len = want;
+                                if ((DateTime.UtcNow - t0).TotalSeconds >= SlowReadSeconds)
+                                {
+                                    skip = Math.Min(MaxSkip, Math.Max(2L * BigBlock, skip * 2));
+                                    len = Math.Min(e.Size - off, want + skip);   // the zone around it is not touched now
+                                }
+                                AddRange(bad, off, len);
+                                off += len;
                             }
-                            _progress.DoneBytes = bytesBefore + off + want;
+                            _progress.DoneBytes = bytesBefore + off;
                         }
 
                         // pass 2: sector by sector inside the bad blocks
                         var stillBad = new List<KeyValuePair<long, long>>();
                         long badTotal = bad.Sum(b => b.Value), badDone = 0;
+                        var deadline = DateTime.UtcNow.AddMinutes(PassTwoMinutes);
                         foreach (var block in bad)
                         {
+                            int slowInRow = 0;
                             for (long off = block.Key; off < block.Key + block.Value; off += Sector)
                             {
                                 WaitIfPaused();
                                 int want = (int)Math.Min(Sector, block.Key + block.Value - off);
+                                if (slowInRow >= 3 || DateTime.UtcNow > deadline)
+                                {
+                                    // the rest of this zone hangs the disk: reading on would cost the disk more than it saves
+                                    AddRange(stillBad, off, block.Key + block.Value - off);
+                                    badDone += block.Key + block.Value - off;
+                                    break;
+                                }
                                 bool ok = false;
                                 for (int attempt = 0; attempt <= sectorRetries && !ok; attempt++)
                                 {
@@ -92,11 +119,18 @@ namespace DropCopy.Core
                                     _progress.DetailIsWarning = true;
                                     _progress.Detail = Loc.F("Det.Rereading", Fmt.Bytes(badDone), Fmt.Bytes(badTotal)) +
                                                        (attempt > 0 ? Loc.F("Det.RereadingAttempt", attempt + 1) : "");
+                                    var t0 = DateTime.UtcNow;
                                     if (ReadAt(src, off, buffer, Sector, out int got, out _) && got >= want)
                                     {
                                         Marshal.Copy(buffer, managed, 0, want);
                                         dst.Position = off; dst.Write(managed, 0, want);
                                         ok = true;
+                                        slowInRow = 0;
+                                    }
+                                    else if ((DateTime.UtcNow - t0).TotalSeconds >= SlowReadSeconds)
+                                    {
+                                        slowInRow++;
+                                        break;   // a sector that hangs is not asked again
                                     }
                                 }
                                 if (!ok) AddRange(stillBad, off, want);
@@ -170,7 +204,7 @@ namespace DropCopy.Core
                         _progress.DetailIsWarning = true;
                         _progress.Detail = Loc.F("Det.DiskHangs", Fmt.Bytes(Interlocked.Read(ref _readOffset)), secs);
                     }
-                    if (secs >= ReadTimeoutSeconds || _ct.IsCancellationRequested)
+                    if (secs >= _readTimeoutSeconds || _ct.IsCancellationRequested)
                         Native.CancelSynchronousIo(_readerThread);
                 }
             }) { IsBackground = true, Name = "read watchdog" }.Start();
@@ -192,6 +226,7 @@ namespace DropCopy.Core
             bool ok = Native.ReadFile(h, buffer, (uint)length, out uint read, IntPtr.Zero);
             if (!ok) error = Marshal.GetLastWin32Error();
             Interlocked.Exchange(ref _readStartedTicks, 0);
+            Interlocked.Increment(ref Heartbeat);
             got = (int)read;
             return ok;
         }

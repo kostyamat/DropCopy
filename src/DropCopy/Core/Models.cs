@@ -12,24 +12,37 @@ namespace DropCopy.Core
     [DataContract]
     public class JobOptions
     {
-        [DataMember] public CopyMode Mode = CopyMode.Copy;
-        [DataMember] public BadFileMode BadMode = BadFileMode.Skip;
-        [DataMember] public int Retries = 3;            // robocopy /R in Retry mode; sector re-reads in Rescue mode
-        [DataMember] public int WaitSeconds = 1;        // robocopy /W
-        [DataMember] public int Threads = 8;            // robocopy /MT
-        [DataMember] public bool VerifyHash;            // SHA-256 of source and copy after size and date
-        [DataMember] public bool RepairMedia = true;    // FFmpeg pass over rescued video, audio and photos
-        [DataMember] public bool CopyAttributes = true; // /COPY:DAT instead of /COPY:DT
-        [DataMember] public bool SkipJunctions = true;  // /XJ
-        [DataMember] public bool Unbuffered;            // /J
-        [DataMember] public bool RemoveEmptySourceDirs = true;
-        [DataMember] public string ExcludeFiles = "";   // /XF masks, space separated
-        [DataMember] public string ExcludeDirs = "";    // /XD names, space separated
-        [DataMember] public string ExtraArgs = "";
+        [DataMember] public CopyMode Mode;
+        [DataMember] public BadFileMode BadMode;
+        [DataMember] public int Retries;             // robocopy /R in Retry mode; sector re-reads in Rescue mode
+        [DataMember] public int WaitSeconds;         // robocopy /W
+        [DataMember] public int Threads;             // robocopy /MT; one thread once the source turns out damaged
+        [DataMember] public int StallSeconds;        // a file the disk does not answer on for this long is skipped
+        [DataMember] public bool VerifyHash;         // SHA-256 of source and copy after size and date
+        [DataMember] public bool RepairMedia;        // FFmpeg pass over rescued video, audio and photos
+        [DataMember] public bool CopyAttributes;     // /COPY:DAT instead of /COPY:DT
+        [DataMember] public bool SkipJunctions;      // /XJD
+        [DataMember] public bool Unbuffered;         // /J
+        [DataMember] public bool RemoveEmptySourceDirs;
+        [DataMember] public string ExcludeFiles;     // /XF masks, space separated
+        [DataMember] public string ExcludeDirs;      // /XD names, space separated
+        [DataMember] public string ExtraArgs;
+
+        public JobOptions() { Defaults(); }
+
+        // settings.json from an older version lacks the newer fields: they start from the same defaults
+        [OnDeserializing] private void OnDeserializing(StreamingContext c) { Defaults(); }
+
+        private void Defaults()
+        {
+            Mode = CopyMode.Copy; BadMode = BadFileMode.Skip;
+            Retries = 3; WaitSeconds = 1; Threads = 8; StallSeconds = 60;
+            VerifyHash = false; RepairMedia = true; CopyAttributes = true; SkipJunctions = true; Unbuffered = false;
+            RemoveEmptySourceDirs = true; ExcludeFiles = ""; ExcludeDirs = ""; ExtraArgs = "";
+        }
 
         public JobOptions Clone() => (JobOptions)MemberwiseClone();
     }
-
     public enum FileStatus
     {
         Pending,
@@ -131,5 +144,7 @@ namespace DropCopy.Core
         public string FatalError;
         public string CommandLine;
         public List<string> RobocopyLogs = new List<string>();
+        public List<string> DeadDrives = new List<string>();        // drives that stopped answering during the job
+        public int HeldReads;                                         // reads Windows still holds on a silent disk
     }
 }

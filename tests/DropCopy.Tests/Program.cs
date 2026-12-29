@@ -30,6 +30,9 @@ internal static class Program
         Run("FFmpeg repairs a rescued video", RepairVideo);
         Run("drive-root names and argument quoting", Naming);
         Run("interface languages", Languages);
+        Run("a file the disk hangs on is skipped, the rest is copied", HangSkip);
+        Run("cancel while the disk hangs returns at once", HangCancel);
+        Run("rescue mode survives a file that hangs", HangRescue);
 
         Console.WriteLine();
         Console.WriteLine($"=== {_passed} passed, {_failed} failed ===");
@@ -285,6 +288,85 @@ internal static class Program
         Check(Loc.Language == "en", "unknown language falls back to English");
     }
 
+    // ------------------------------------------------------------------ a disk that stops answering
+    // A real dying disk holds a read for minutes in the driver. Here an exclusive (batch) oplock does the same to
+    // anyone who opens the file: Windows makes the open wait for an answer this test never gives.
+
+    private static string HangTree(string name, out Oplock hold)
+    {
+        string src = NewDir(name);
+        MakeFile(Path.Combine(src, "a1.bin"), 2 << 20, 11);
+        MakeFile(Path.Combine(src, "b2.bin"), 2 << 20, 12);
+        MakeFile(Path.Combine(src, "c3-hangs.bin"), 3 << 20, 13);
+        MakeFile(Path.Combine(src, "d4.bin"), 2 << 20, 14);
+        MakeFile(Path.Combine(src, "sub", "e5.txt"), 50_000, 15);
+        hold = Oplock.Take(Path.Combine(src, "c3-hangs.bin"));
+        return src;
+    }
+
+    private static void HangSkip()
+    {
+        string src = HangTree("hang-src", out var hold);
+        try
+        {
+            string dst = NewDir("hang-dst");
+            var p = new ProgressState();
+            var sw = Stopwatch.StartNew();
+            var r = RunJob(src, dst, new JobOptions { Threads = 8, StallSeconds = 5 }, p);
+            Console.WriteLine($"     took {sw.Elapsed.TotalSeconds:0} s");
+            var hung = F(r, "c3-hangs.bin");
+            Check(hung.Status == FileStatus.Failed && hung.ErrorCode == 121, "the hanging file is reported as skipped (code 121)");
+            Check(r.Files.Where(f => f != hung).All(f => f.Status == FileStatus.Copied), "every other file is copied");
+            Check(r.Files.Where(f => f != hung).All(f => SameBytes(f.Source, f.Target)), "the copies are identical");
+            Check(!File.Exists(hung.Target), "no half copy of the hanging file");
+            lock (p.Events) Check(p.Events.Any(e => e.EndsWith(Loc.F("Ev.Careful", "C:"))), "after the first silence: one file at a time");
+            Check(sw.Elapsed.TotalSeconds < 60, "the job ends in time instead of hanging");
+            Check(!r.Cancelled && r.FatalError == null, "no fatal error");
+        }
+        finally { hold.Dispose(); }
+    }
+
+    private static void HangCancel()
+    {
+        string src = HangTree("hangc-src", out var hold);
+        try
+        {
+            string dst = NewDir("hangc-dst");
+            var p = new ProgressState();
+            var cts = new CancellationTokenSource();
+            JobReport r = null;
+            var job = Task.Run(() => r = new JobEngine(new JobOptions { Threads = 1, StallSeconds = 600 }, p, cts.Token, () => false)
+                .Run(new[] { new SourceItem { Path = src, TargetName = "hangc-src" } }, dst));
+            var until = DateTime.UtcNow.AddSeconds(30);
+            while (!(p.Detail ?? "").Contains("7") && DateTime.UtcNow < until) Thread.Sleep(200);   // "…for 7 s"
+            Console.WriteLine("     shown while it hangs: " + p.Detail);
+            Check(p.DetailIsWarning && p.CurrentFile.EndsWith("c3-hangs.bin") && p.Detail == Loc.F("Det.Stalled", 7, 593), "the window shows which file the disk hangs on, for how long, and when it gives up");
+            var sw = Stopwatch.StartNew();
+            cts.Cancel();
+            Check(job.Wait(8000), $"cancel returns at once ({sw.Elapsed.TotalSeconds:0.0} s)");
+            Check(r.Cancelled, "the report says cancelled");
+            Check(F(r, "d4.bin").Status == FileStatus.Pending, "files not reached stay \"not processed\", not \"failed\"");
+            Check(F(r, "a1.bin").Status == FileStatus.Copied, "what was copied before is kept");
+        }
+        finally { hold.Dispose(); }
+    }
+
+    private static void HangRescue()
+    {
+        string src = HangTree("hangr-src", out var hold);
+        try
+        {
+            string dst = NewDir("hangr-dst");
+            var sw = Stopwatch.StartNew();
+            var r = RunJob(src, dst, new JobOptions { Threads = 1, StallSeconds = 5, BadMode = BadFileMode.Rescue }, new ProgressState());
+            Console.WriteLine($"     took {sw.Elapsed.TotalSeconds:0} s");
+            Check(sw.Elapsed.TotalSeconds < 90, "the job ends in time");
+            Check(F(r, "d4.bin").Status == FileStatus.Copied && F(r, "e5.txt").Status == FileStatus.Copied, "files after the hanging one are copied");
+            Check(F(r, "c3-hangs.bin").Status != FileStatus.Copied, "the hanging file is not passed off as copied");
+        }
+        finally { hold.Dispose(); }
+    }
+
     private static void Naming()
     {
         Check(RobocopyRunner.Quote(@"C:\") == "\"C:\\\\\"", "trailing backslash is doubled before the quote");
@@ -295,5 +377,40 @@ internal static class Program
         string args = RobocopyRunner.BuildArguments(u, new JobOptions { ExcludeFiles = "*.tmp \"Thumbs.db\"" }, 0, @"C:\t\log.txt");
         Console.WriteLine("     " + args);
         Check(args.Contains("/XF \"*.tmp\" \"Thumbs.db\"") && args.Contains("/XD") && args.Contains("/MT:8") && args.Contains("/R:0"), "options become robocopy switches");
+    }
+}
+
+/// <summary>An exclusive oplock on a file: other opens of it wait until this is disposed.</summary>
+internal sealed class Oplock : IDisposable
+{
+    [System.Runtime.InteropServices.DllImport("kernel32", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string n, uint a, uint s, IntPtr sa, uint c, uint f, IntPtr t);
+    [System.Runtime.InteropServices.DllImport("kernel32", SetLastError = true)]
+    private static extern unsafe bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, IntPtr i, uint il, IntPtr o, uint ol, IntPtr ret, NativeOverlapped* ov);
+
+    private Microsoft.Win32.SafeHandles.SafeFileHandle _h;
+    private ManualResetEvent _ev;
+    private IntPtr _ov;
+
+    public static unsafe Oplock Take(string path)
+    {
+        var o = new Oplock();
+        o._h = CreateFile(path, 0x80000000, 7, IntPtr.Zero, 3, 0x40000000 /* overlapped */, IntPtr.Zero);
+        if (o._h.IsInvalid) throw new Exception("oplock: open failed " + System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+        o._ev = new ManualResetEvent(false);
+        o._ov = System.Runtime.InteropServices.Marshal.AllocHGlobal(sizeof(NativeOverlapped));
+        var ov = (NativeOverlapped*)o._ov;
+        *ov = new NativeOverlapped { EventHandle = o._ev.SafeWaitHandle.DangerousGetHandle() };
+        if (DeviceIoControl(o._h, 0x00090008 /* FSCTL_REQUEST_BATCH_OPLOCK */, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, ov)
+            || System.Runtime.InteropServices.Marshal.GetLastWin32Error() != 997)
+            throw new Exception("oplock not granted");
+        return o;
+    }
+
+    public void Dispose()
+    {
+        _h?.Dispose();
+        Thread.Sleep(200);
+        // the overlapped block stays allocated: Windows may still write the break into it
     }
 }

@@ -281,3 +281,21 @@ Dur.S = {0} s
 Dur.MS = {0} min {1:00} s
 Dur.HM = {0} h {1:00} min
 Dur.DH = {0} d {1} h
+
+# a disk that stops answering
+Det.Stalled = The disk has not answered for {0} s. The file is skipped in {1} s.
+Det.StalledNoFile = The disk has not answered for {0} s.
+Det.WaitDisk = Waiting for the disk to give back its read: {0} s (at most {1} s more). Windows does not let the stopped robocopy go before that.
+Ev.Stalled = The disk did not answer for {0} s, the file is skipped and not read again: {1}
+Ev.Careful = {0} is damaged or slow: from now on one file at a time, so a bad spot holds up only one read
+Ev.DiskDead = {0} stopped answering. Its remaining files are left alone; reconnect the disk and press “Retry problem files”.
+Ev.Held = Windows still holds {0} read(s) of a disk that did not answer. They end on their own when the disk answers or is unplugged.
+Ev.ScanStalled = The disk did not answer while its folders were listed: {0}
+Rsn.Stalled = the disk did not answer for {0} s; skipped so that the rest is copied
+Rsn.DiskDead = the disk stopped answering
+Rsn.HashSkipped = contents not compared: the source disk is damaged, and every extra read wears it
+Rsn.DamagedKept = not deleted from the source: nothing is written to a damaged disk
+Rep.DiskDead = Stopped answering: {0}
+Rep.Held = Windows still holds {0} read(s) of the silent disk. Unplug it, or wait: they end by themselves.
+Adv.Stall = Skip a file the disk does not answer on for, seconds
+Adv.StallSub = a damaged disk can hold one read for minutes; the file goes to the report, everything else is copied

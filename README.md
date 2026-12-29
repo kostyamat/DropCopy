@@ -25,6 +25,18 @@ Interface languages: English, Українська, Español, Русский, De
 **only the checked** files → remove folders that became empty. Damaged, rescued, "read on re-reads" and unchecked files
 stay on the source. Right before deletion every file is compared with its copy once more.
 
+### A disk that stops answering
+A failing disk can hold a single read for minutes (the controller retries, the AHCI or USB bridge resets), and Windows
+cannot end a process until the driver gives that read back. DropCopy never waits on such a read:
+* the window counts the seconds the disk has been silent and names the file;
+* after the limit (Settings → 60 s by default) robocopy is stopped and that file is skipped and **never read again**
+  in this job; the rest is copied;
+* from the first media error or silence on a disk on, files are copied one at a time, so a bad spot holds up one read;
+* a stopped robocopy that Windows keeps alive is not waited for longer than the disk needs (up to 8 minutes, counted
+  on screen); a disk that never answers is marked as gone and its remaining files are left alone;
+* Cancel returns at once, whatever the disk does;
+* a damaged disk is read once and never written to: no second read for SHA-256, and Move does not delete from it.
+
 ## How it works
 
 * WPF on .NET Framework 4.8 (part of Windows 10 1903+ and Windows 11): `DropCopy.exe` is about 200 KB.

@@ -109,6 +109,8 @@ namespace DropCopy
             ThreadsPlus.Click += (s, e) => Step(ThreadsText, +1, 1, 64);
             WaitMinus.Click += (s, e) => Step(WaitText, -1, 0, 60);
             WaitPlus.Click += (s, e) => Step(WaitText, +1, 0, 60);
+            StallMinus.Click += (s, e) => Step(StallText, -15, 15, 600);
+            StallPlus.Click += (s, e) => Step(StallText, +15, 15, 600);
             foreach (var cb in new[] { AttrCheck, JunctionCheck, UnbufferedCheck, EmptyDirsCheck, HashCheck, RepairMediaCheck })
             {
                 cb.Checked += (s, e) => RefreshCommandPreview();
@@ -153,6 +155,7 @@ namespace DropCopy
             RetriesText.Text = o.Retries.ToString();
             ThreadsText.Text = o.Threads.ToString();
             WaitText.Text = o.WaitSeconds.ToString();
+            StallText.Text = o.StallSeconds.ToString();
             HashCheck.IsChecked = o.VerifyHash;
             RepairMediaCheck.IsChecked = o.RepairMedia;
             AttrCheck.IsChecked = o.CopyAttributes;
@@ -172,6 +175,7 @@ namespace DropCopy
             Retries = Num(RetriesText),
             Threads = Math.Max(1, Num(ThreadsText)),
             WaitSeconds = Num(WaitText),
+            StallSeconds = Math.Max(15, Num(StallText)),
             VerifyHash = HashCheck.IsChecked == true,
             RepairMedia = RepairMediaCheck.IsChecked == true,
             CopyAttributes = AttrCheck.IsChecked == true,
@@ -617,6 +621,8 @@ namespace DropCopy
             var span = r.Finished - r.Started;
             long copiedBytes = files.Where(f => f.Status == FileStatus.Copied || f.Status == FileStatus.Recovered || f.Status == FileStatus.Rescued).Sum(f => f.Size);
             ReportSub.Text = (r.FatalError != null ? r.FatalError + "\n" : "") +
+                             (r.DeadDrives.Count > 0 ? Loc.F("Rep.DiskDead", string.Join(", ", r.DeadDrives)) + "\n" : "") +
+                             (r.HeldReads > 0 ? Loc.F("Rep.Held", r.HeldReads) + "\n" : "") +
                              $"{Fmt.Duration(span)} · {Fmt.Bytes(copiedBytes)}" +
                              (span.TotalSeconds > 1 ? " · " + Loc.F("Rep.Avg", Fmt.Speed(copiedBytes / span.TotalSeconds)) : "") +
                              $"\n{r.Destination}";

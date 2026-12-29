@@ -45,6 +45,8 @@ namespace DropCopy.Core
             foreach (var s in r.Sources) sb.AppendLine("  " + s.Path);
             if (r.Cancelled) sb.AppendLine(Loc.T("Txt.Cancelled"));
             if (r.FatalError != null) sb.AppendLine(Loc.T("Txt.Fatal") + " " + r.FatalError);
+            if (r.DeadDrives.Count > 0) sb.AppendLine(Loc.F("Rep.DiskDead", string.Join(", ", r.DeadDrives)));
+            if (r.HeldReads > 0) sb.AppendLine(Loc.F("Rep.Held", r.HeldReads));
             sb.AppendLine();
 
             var rows = new List<string[]>();

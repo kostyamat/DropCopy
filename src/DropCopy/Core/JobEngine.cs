@@ -20,6 +20,17 @@ namespace DropCopy.Core
         private readonly Func<bool> _isPaused;
         private readonly JobReport _report;
 
+        // A damaged disk is read as little as possible: one thread, no second reading for the hash,
+        // never written to (a move does not delete from it). A silent one is not read any more at all.
+        private readonly HashSet<string> _damaged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _dead = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<System.Diagnostics.Process> _heldRobocopy = new List<System.Diagnostics.Process>();
+        private bool _oneThread;
+
+        /// <summary>A stuck read lets go after 84–436 s on the disks we met: wait that long before calling the disk gone.</summary>
+        private int DiskWaitSeconds => Math.Max(480, _o.StallSeconds * 2);
+        private int Stall => Math.Max(5, _o.StallSeconds);
+
         public JobEngine(JobOptions options, ProgressState progress, CancellationToken ct, Func<bool> isPaused)
         {
             _o = options.Clone(); _p = progress; _ct = ct; _isPaused = isPaused;
@@ -65,6 +76,9 @@ namespace DropCopy.Core
         private JobReport Finish()
         {
             _report.Finished = DateTime.Now;
+            _report.DeadDrives.AddRange(_dead);
+            _report.HeldReads = Guard.Held + _heldRobocopy.Count(p => { try { return !p.HasExited; } catch { return false; } });
+            if (_report.HeldReads > 0) _p.AddEvent(Loc.F("Ev.Held", _report.HeldReads));
             _p.Phase = Phase.Done;
             _p.Detail = ""; _p.DetailIsWarning = false;
             return _report;
@@ -90,7 +104,14 @@ namespace DropCopy.Core
         {
             Begin(Phase.Scan, Loc.T("Job.Counting"), 0, 0);
             _p.AlreadyThere = 0;
-            var units = new Scanner(_o).Plan(items, destination, _report, _p, _ct);
+            List<CopyUnit> units = null;
+            var outcome = Guard.Run(tok => units = new Scanner(_o).Plan(items, destination, _report, _p, tok),
+                () => _p.TotalFiles + _p.TotalBytes + _report.SkippedFolders.Count, Stall, _ct, _isPaused,
+                s => { _p.DetailIsWarning = true; _p.Detail = Loc.F("Det.StalledNoFile", s); }, out var err);
+            if (outcome == Guard.Outcome.Cancelled) throw new OperationCanceledException();
+            if (outcome == Guard.Outcome.Stalled) throw new Exception(Loc.F("Ev.ScanStalled", string.Join(", ", items.Select(i => i.Path))));
+            if (err != null) throw err;
+            _p.Detail = ""; _p.DetailIsWarning = false;
             foreach (var s in _report.SkippedFolders) _p.AddEvent(Loc.F("Ev.FolderUnreadable", s));
             _p.AddEvent(Loc.F("Ev.ToCopy", Fmt.Files(_p.TotalFiles - _p.AlreadyThere), Fmt.Bytes(_p.TotalBytes)) +
                         (_p.AlreadyThere > 0 ? Loc.F("Ev.ToCopyThere", Fmt.Files(_p.AlreadyThere)) : ""));
@@ -165,21 +186,62 @@ namespace DropCopy.Core
                 WaitIfPaused();
                 var todo = unit.Files.Where(f => f.Status == FileStatus.Pending).ToList();
                 if (todo.Count == 0) continue;
+                string drive = DriveOf(unit.SourceDir);
 
                 var started = DateTime.UtcNow;
-                var runner = new RobocopyRunner();
-                _report.CommandLine = "robocopy " + RobocopyRunner.BuildArguments(unit, _o, retries, "…");
-                unit.ExitCode = runner.Run(unit, _o, retries, _p, bytesBefore, _ct, _isPaused);
-                _report.RobocopyLogs.Add(unit.LogPath);
-                if (unit.ExitCode >= 16) _p.AddEvent(Loc.F("Ev.RobocopyExit", unit.ExitCode, unit.SourceDir));
+                var errors = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
+                var stuck = new List<string>();
+                bool dead = _dead.Contains(drive), cancelled = false;
+                int silentWithoutFile = 0;
+
+                // the same unit again after every stall: robocopy skips what is already there, and never
+                // touches a file the disk hung on again (it costs the disk more each time)
+                while (!dead)
+                {
+                    var runner = new RobocopyRunner();
+                    var r = runner.Run(unit, _o, retries, _oneThread, stuck, _p, bytesBefore, _ct, _isPaused);
+                    _report.CommandLine = "robocopy " + runner.LastArguments.Replace(unit.LogPath, "…");
+                    _report.RobocopyLogs.Add(unit.LogPath);
+                    foreach (var kv in runner.Errors) errors[kv.Key] = kv.Value;
+                    if (runner.Errors.Values.Any(v => ErrorCodes.IsMediaDamage(v.Key))) MarkDamaged(drive);
+                    if (r.ExitCode >= 16 && !r.Stalled && !_ct.IsCancellationRequested) _p.AddEvent(Loc.F("Ev.RobocopyExit", r.ExitCode, unit.SourceDir));
+
+                    if (r.Held != null && !WaitForDisk(r.Held, drive)) { dead = !_ct.IsCancellationRequested; cancelled = _ct.IsCancellationRequested; break; }
+                    if (_ct.IsCancellationRequested) { cancelled = true; break; }
+                    if (!r.Stalled) break;
+
+                    MarkDamaged(drive);
+                    if (r.StuckFile != null)
+                    {
+                        stuck.Add(r.StuckFile);
+                        silentWithoutFile = 0;
+                        _p.AddEvent(Loc.F("Ev.Stalled", Stall, r.StuckFile));
+                    }
+                    else if (++silentWithoutFile >= 2) { dead = true; break; }   // silent even before naming a file
+                }
+                if (dead) MarkDead(drive);
 
                 foreach (var e in todo)
                 {
                     if (TargetMatches(e)) { e.Status = FileStatus.Copied; continue; }
-                    e.Status = FileStatus.Failed;
-                    if (runner.Errors.TryGetValue(e.Source, out var err)) { e.ErrorCode = err.Key; e.ErrorText = err.Value; }
-                    else e.ErrorText = Loc.T("Ev.RobocopyMissed");
                     RemovePartialCopy(e, started);
+                    if (stuck.Contains(e.Source, StringComparer.OrdinalIgnoreCase))
+                    {
+                        e.Status = FileStatus.Failed; e.ErrorCode = 121; e.Note = Loc.F("Rsn.Stalled", Stall);
+                    }
+                    else if (errors.TryGetValue(e.Source, out var err))
+                    {
+                        e.Status = FileStatus.Failed; e.ErrorCode = err.Key; e.ErrorText = err.Value;
+                    }
+                    else if (dead)
+                    {
+                        e.Status = FileStatus.Failed; e.ErrorCode = 121; e.Note = Loc.T("Rsn.DiskDead");
+                    }
+                    else if (cancelled) { }   // never reached: stays "not processed", not "failed"
+                    else
+                    {
+                        e.Status = FileStatus.Failed; e.ErrorText = Loc.T("Ev.RobocopyMissed");
+                    }
                 }
 
                 bytesBefore += unit.BytesToCopy;
@@ -187,10 +249,54 @@ namespace DropCopy.Core
                 _p.DoneBytes = bytesBefore;
                 _p.DoneFiles = filesBefore;
                 _p.BadFiles = _report.Files.Count(f => f.Status == FileStatus.Failed);
-                _ct.ThrowIfCancellationRequested();
+                _p.Detail = ""; _p.DetailIsWarning = false;
+                if (cancelled) throw new OperationCanceledException();
             }
         }
 
+        private static string DriveOf(string path)
+        {
+            try { return Path.GetPathRoot(Path.GetFullPath(path)).TrimEnd('\\').ToUpperInvariant(); }
+            catch { return path; }
+        }
+
+        private void MarkDamaged(string drive)
+        {
+            if (!_damaged.Add(drive)) return;
+            if (_o.Threads > 1) _p.AddEvent(Loc.F("Ev.Careful", drive));
+            _oneThread = true;
+        }
+
+        private void MarkDead(string drive)
+        {
+            if (!_dead.Add(drive)) return;
+            _damaged.Add(drive);
+            _p.AddEvent(Loc.F("Ev.DiskDead", drive));
+        }
+
+        /// <summary>
+        /// A stopped robocopy Windows still keeps: it lets go once the disk gives its read back. Until then the
+        /// disk queues every other read behind it, so the next robocopy would only hang too. Counts the seconds
+        /// where they can be seen; false: the disk did not answer in time, or the job was cancelled.
+        /// </summary>
+        private bool WaitForDisk(System.Diagnostics.Process held, string drive)
+        {
+            var since = DateTime.UtcNow;
+            while (!held.WaitForExit(500))
+            {
+                int s = (int)(DateTime.UtcNow - since).TotalSeconds;
+                _p.DetailIsWarning = true;
+                _p.Detail = Loc.F("Det.WaitDisk", s, Math.Max(0, DiskWaitSeconds - s));
+                if (_ct.IsCancellationRequested || s >= DiskWaitSeconds)
+                {
+                    _heldRobocopy.Add(held);
+                    return false;
+                }
+            }
+            held.Dispose();
+            _p.Detail = ""; _p.DetailIsWarning = false;
+            return true;
+        }
         private static bool TargetMatches(FileEntry e)
         {
             try
@@ -207,7 +313,7 @@ namespace DropCopy.Core
             try
             {
                 var t = new FileInfo(e.Target);
-                if (t.Exists && t.LastWriteTimeUtc >= runStartedUtc.AddSeconds(-5))
+                if (t.Exists && (t.LastWriteTimeUtc >= runStartedUtc.AddSeconds(-5) || t.LastWriteTimeUtc.Year <= 1980))
                 {
                     t.Attributes = FileAttributes.Normal;
                     t.Delete();
@@ -225,38 +331,47 @@ namespace DropCopy.Core
             Begin(Phase.Rescue, Loc.T("Job.Rescuing"), bad.Sum(f => f.Size), bad.Count);
             _p.AddEvent(Loc.F("Ev.RescueStart", Fmt.Files(bad.Count)));
 
-            var reader = new RescueReader(_p, _ct, _isPaused);
             long before = 0;
             foreach (var e in bad)
             {
                 WaitIfPaused();
-                try
-                {
-                    if (reader.Rescue(e, Math.Max(1, _o.Retries), before))
-                    {
-                        e.Status = e.UnreadableBytes > 0 ? FileStatus.Rescued : FileStatus.Recovered;
-                        _p.AddEvent(e.UnreadableBytes > 0
-                            ? Loc.F("Ev.RescuedExcept", Fmt.Bytes(e.UnreadableBytes), e.Source)
-                            : Loc.F("Ev.RecoveredFull", e.Source));
-                    }
-                    else _p.AddEvent(Loc.F("Ev.NotRescued", e.Note, e.Source));
-                }
-                catch (OperationCanceledException)
+                string drive = DriveOf(e.Source);
+                if (_dead.Contains(drive)) { e.Note = Loc.T("Rsn.DiskDead"); before += e.Size; _p.DoneFiles++; continue; }
+
+                // every read of a damaged file happens on a worker the job can leave behind
+                var reader = new RescueReader(_p, _isPaused, Math.Min(30, Stall));
+                bool ok = false;
+                long fileBase = before;
+                var outcome = Guard.Run(tok => ok = reader.Rescue(e, Math.Max(1, _o.Retries), fileBase, tok),
+                    () => Interlocked.Read(ref reader.Heartbeat), Stall + Math.Min(30, Stall) + 5, _ct, _isPaused, null, out var err);
+                if (outcome == Guard.Outcome.Cancelled)
                 {
                     TryDelete(e.Target + ".dropcopy-part");
-                    throw;
+                    throw new OperationCanceledException();
                 }
-                catch (Exception ex)
+                if (outcome == Guard.Outcome.Stalled)
+                {
+                    e.ErrorCode = 121; e.Note = Loc.T("Rsn.DiskDead");
+                    MarkDead(drive);
+                }
+                else if (err != null)
                 {
                     TryDelete(e.Target + ".dropcopy-part");
-                    e.Note = Loc.F("Ev.RescueFailed", ex.Message);
-                    _p.AddEvent(Loc.F("Ev.NotRescued", ex.Message, e.Source));
+                    e.Note = Loc.F("Ev.RescueFailed", err.Message);
+                    _p.AddEvent(Loc.F("Ev.NotRescued", err.Message, e.Source));
                 }
+                else if (ok)
+                {
+                    e.Status = e.UnreadableBytes > 0 ? FileStatus.Rescued : FileStatus.Recovered;
+                    _p.AddEvent(e.UnreadableBytes > 0
+                        ? Loc.F("Ev.RescuedExcept", Fmt.Bytes(e.UnreadableBytes), e.Source)
+                        : Loc.F("Ev.RecoveredFull", e.Source));
+                }
+                else _p.AddEvent(Loc.F("Ev.NotRescued", e.Note, e.Source));
                 before += e.Size;
                 _p.DoneBytes = before;
                 _p.DoneFiles++;
-            }
-            _p.BadFiles = _report.Files.Count(f => f.Status == FileStatus.Failed || f.Status == FileStatus.Rescued);
+            }            _p.BadFiles = _report.Files.Count(f => f.Status == FileStatus.Failed || f.Status == FileStatus.Rescued);
         }
 
         private void RepairPhase()
@@ -290,34 +405,52 @@ namespace DropCopy.Core
             {
                 WaitIfPaused();
                 _p.CurrentFile = e.Target;
-                try
+                string drive = DriveOf(e.Source);
+                if (_damaged.Contains(drive))
                 {
-                    long baseBytes = before;
-                    long srcRead = 0, dstRead = 0;
-                    var t1 = Task.Run(() => Hash(e.Source, n => { Interlocked.Add(ref srcRead, n); _p.DoneBytes = baseBytes + Interlocked.Read(ref srcRead) + Interlocked.Read(ref dstRead); }));
-                    var t2 = Task.Run(() => Hash(e.Target, n => { Interlocked.Add(ref dstRead, n); _p.DoneBytes = baseBytes + Interlocked.Read(ref srcRead) + Interlocked.Read(ref dstRead); }));
-                    Task.WaitAll(t1, t2);
-                    if (!t1.Result.SequenceEqual(t2.Result))
-                    {
-                        e.Status = FileStatus.VerifyFailed;
-                        e.ErrorText = Loc.T("Ev.DiffContent");
-                        _p.AddEvent(Loc.F("Ev.CopyDiffers", e.Target));
-                    }
+                    // read a damaged disk once: size and date were checked, the content is not read a second time
+                    e.Note = _dead.Contains(drive) ? Loc.T("Rsn.DiskDead") : Loc.T("Rsn.HashSkipped");
+                    if (_dead.Contains(drive)) e.Status = FileStatus.VerifyFailed;
+                    before += e.Size * 2; _p.DoneBytes = before; _p.DoneFiles++;
+                    continue;
                 }
-                catch (AggregateException ae) when (ae.InnerException is OperationCanceledException) { throw ae.InnerException; }
-                catch (Exception ex)
+
+                long baseBytes = before;
+                long srcRead = 0, dstRead = 0;
+                byte[] h1 = null, h2 = null;
+                var outcome = Guard.Run(tok =>
+                    {
+                        var t1 = Task.Run(() => h1 = Hash(e.Source, n => { Interlocked.Add(ref srcRead, n); _p.DoneBytes = baseBytes + Interlocked.Read(ref srcRead) + Interlocked.Read(ref dstRead); }, tok));
+                        var t2 = Task.Run(() => h2 = Hash(e.Target, n => { Interlocked.Add(ref dstRead, n); _p.DoneBytes = baseBytes + Interlocked.Read(ref srcRead) + Interlocked.Read(ref dstRead); }, tok));
+                        Task.WaitAll(t1, t2);
+                    },
+                    () => Interlocked.Read(ref srcRead) + Interlocked.Read(ref dstRead), Stall, _ct, _isPaused,
+                    s => { _p.DetailIsWarning = true; _p.Detail = Loc.F("Det.StalledNoFile", s); }, out var err);
+                _p.Detail = ""; _p.DetailIsWarning = false;
+                if (outcome == Guard.Outcome.Cancelled) throw new OperationCanceledException();
+                if (outcome == Guard.Outcome.Stalled)
+                {
+                    e.Status = FileStatus.VerifyFailed; e.ErrorCode = 121; e.Note = Loc.T("Rsn.DiskDead");
+                    MarkDead(drive);
+                }
+                else if (err != null)
                 {
                     e.Status = FileStatus.VerifyFailed;
-                    e.ErrorText = Loc.F("Ev.CannotVerify", ex is AggregateException a ? a.InnerException.Message : ex.Message);
+                    e.ErrorText = Loc.F("Ev.CannotVerify", err is AggregateException a ? a.InnerException.Message : err.Message);
                     _p.AddEvent(Loc.F("Ev.NotVerified", e.ErrorText, e.Target));
+                }
+                else if (!h1.SequenceEqual(h2))
+                {
+                    e.Status = FileStatus.VerifyFailed;
+                    e.ErrorText = Loc.T("Ev.DiffContent");
+                    _p.AddEvent(Loc.F("Ev.CopyDiffers", e.Target));
                 }
                 before += e.Size * 2;
                 _p.DoneBytes = before;
                 _p.DoneFiles++;
             }
         }
-
-        private byte[] Hash(string path, Action<int> onRead)
+        private byte[] Hash(string path, Action<int> onRead, CancellationToken tok)
         {
             using (var sha = new SHA256Cng())
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20, FileOptions.SequentialScan))
@@ -327,6 +460,7 @@ namespace DropCopy.Core
                 while ((n = fs.Read(buf, 0, buf.Length)) > 0)
                 {
                     WaitIfPaused();
+                    tok.ThrowIfCancellationRequested();
                     sha.TransformBlock(buf, 0, n, null, 0);
                     onRead(n);
                 }
@@ -342,42 +476,67 @@ namespace DropCopy.Core
             var safe = _report.Files.Where(f => f.Status == FileStatus.Copied || f.Status == FileStatus.AlreadyThere).ToList();
             Begin(Phase.DeleteSource, Loc.T("Job.Deleting"), safe.Sum(f => f.Size), safe.Count);
 
-            foreach (var e in safe)
+            // the whole loop on a worker: deleting on a disk that stops answering must not hang the job,
+            // and once it is left behind it must not go on deleting by itself
+            var outcome = Guard.Run(tok =>
+                {
+                    foreach (var e in safe)
+                    {
+                        WaitIfPaused();
+                        tok.ThrowIfCancellationRequested();
+                        DeleteOne(e);
+                        _p.DoneBytes += e.Size; _p.DoneFiles++;
+                    }
+                },
+                () => _p.DoneFiles, Stall, _ct, _isPaused,
+                s => { _p.DetailIsWarning = true; _p.Detail = Loc.F("Det.StalledNoFile", s); }, out var err);
+            _p.Detail = ""; _p.DetailIsWarning = false;
+            if (outcome == Guard.Outcome.Cancelled) throw new OperationCanceledException();
+            if (outcome == Guard.Outcome.Stalled)
             {
-                WaitIfPaused();
-                _p.CurrentFile = e.Source;
-                // the last check right before deleting: the copy is still there and still the same
-                if (!TargetMatches(e))
-                {
-                    e.Note = Loc.T("Ev.CopyChanged");
-                    _p.AddEvent(Loc.F("Ev.ErrorAt", e.Note, e.Source));
-                }
-                else
-                {
-                    try
-                    {
-                        var fi = new FileInfo(e.Source);
-                        if (fi.Exists && fi.Length == e.Size && Scanner.SameTime(fi.LastWriteTimeUtc, e.ModifiedUtc))
-                        {
-                            if ((fi.Attributes & FileAttributes.ReadOnly) != 0) fi.Attributes &= ~FileAttributes.ReadOnly;
-                            fi.Delete();
-                            e.SourceDeleted = true;
-                        }
-                        else e.Note = Loc.T("Ev.SourceChanged");
-                    }
-                    catch (Exception ex)
-                    {
-                        e.Note = Loc.F("Ev.DeleteFailed", ex.Message);
-                        _p.AddEvent(Loc.F("Ev.ErrorAt", e.Note, e.Source));
-                    }
-                }
-                _p.DoneBytes += e.Size; _p.DoneFiles++;
+                foreach (var e in safe.Where(x => !x.SourceDeleted && x.Note == null)) e.Note = Loc.T("Rsn.DiskDead");
+                foreach (var d in safe.Select(x => DriveOf(x.Source)).Distinct()) MarkDead(d);
+                return;
             }
-
+            if (err != null) throw err;
             if (!_o.RemoveEmptySourceDirs) return;
-            foreach (var unit in units.Where(u => u.FileNames == null))
+            foreach (var unit in units.Where(u => u.FileNames == null && !_damaged.Contains(DriveOf(u.SourceDir))))
             {
                 RemoveEmptyDirs(unit.SourceDir);
+            }
+        }
+
+        private void DeleteOne(FileEntry e)
+        {
+            _p.CurrentFile = e.Source;
+            if (_damaged.Contains(DriveOf(e.Source)))
+            {
+                // a damaged disk is never written to, and a delete is a write
+                e.Note = Loc.T("Rsn.DamagedKept");
+                return;
+            }
+            // the last check right before deleting: the copy is still there and still the same
+            if (!TargetMatches(e))
+            {
+                e.Note = Loc.T("Ev.CopyChanged");
+                _p.AddEvent(Loc.F("Ev.ErrorAt", e.Note, e.Source));
+                return;
+            }
+            try
+            {
+                var fi = new FileInfo(e.Source);
+                if (fi.Exists && fi.Length == e.Size && Scanner.SameTime(fi.LastWriteTimeUtc, e.ModifiedUtc))
+                {
+                    if ((fi.Attributes & FileAttributes.ReadOnly) != 0) fi.Attributes &= ~FileAttributes.ReadOnly;
+                    fi.Delete();
+                    e.SourceDeleted = true;
+                }
+                else e.Note = Loc.T("Ev.SourceChanged");
+            }
+            catch (Exception ex)
+            {
+                e.Note = Loc.F("Ev.DeleteFailed", ex.Message);
+                _p.AddEvent(Loc.F("Ev.ErrorAt", e.Note, e.Source));
             }
         }
 

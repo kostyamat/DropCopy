@@ -16,10 +16,17 @@ namespace DropCopy
             base.OnStartup(e);
             DispatcherUnhandledException += (s, a) =>
             {
+                a.Handled = true;
+                // one error that comes back at once (a layout pass, a timer) must not become a flood:
+                // the third time within ten seconds the program closes instead of showing it again
+                var now = DateTime.UtcNow;
+                _crashes = (now - _lastCrash).TotalSeconds < 10 ? _crashes + 1 : 1;
+                _lastCrash = now;
+                if (_crashes > 3) return;
                 LogCrash(a.Exception);
+                if (_crashes == 3) { Shutdown(1); return; }
                 MessageBox.Show(Core.Loc.F("App.UnexpectedError", a.Exception.Message), "DropCopy",
                     MessageBoxButton.OK, MessageBoxImage.Error);
-                a.Handled = true;
             };
             AppDomain.CurrentDomain.UnhandledException += (s, a) => LogCrash(a.ExceptionObject as Exception);
 
@@ -43,12 +50,30 @@ namespace DropCopy
             foreach (var kv in Core.Loc.Strings) Resources["L." + kv.Key] = kv.Value;
         }
 
+        private static int _crashes;
+        private static DateTime _lastCrash;
+
+        /// <summary>Appends to %APPDATA%\DropCopy\crash.log; the log never grows past about 1 MB.</summary>
         public static void LogCrash(Exception ex)
         {
             try
             {
                 Directory.CreateDirectory(Core.Settings.Folder);
-                File.AppendAllText(Path.Combine(Core.Settings.Folder, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n{ex}\n\n");
+                string log = Path.Combine(Core.Settings.Folder, "crash.log");
+                var fi = new FileInfo(log);
+                if (fi.Exists && fi.Length > 1024 * 1024)
+                {
+                    // keep the newest 256 KB
+                    var keep = new byte[256 * 1024];
+                    using (var fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        fs.Seek(-keep.Length, SeekOrigin.End);
+                        int n = 0, r;
+                        while (n < keep.Length && (r = fs.Read(keep, n, keep.Length - n)) > 0) n += r;
+                    }
+                    File.WriteAllBytes(log, keep);
+                }
+                File.AppendAllText(log, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n{ex}\n\n");
             }
             catch { }
         }

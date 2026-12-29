@@ -280,3 +280,21 @@ Dur.S = {0} s
 Dur.MS = {0} min {1:00} s
 Dur.HM = {0} h {1:00} min
 Dur.DH = {0} d {1} h
+
+# un disco que deja de responder
+Det.Stalled = El disco no responde desde hace {0} s. El archivo se omite dentro de {1} s.
+Det.StalledNoFile = El disco no responde desde hace {0} s.
+Det.WaitDisk = Esperando a que el disco devuelva su lectura: {0} s (como mucho {1} s más). Hasta entonces Windows no suelta el robocopy detenido.
+Ev.Stalled = El disco no respondió durante {0} s; el archivo se omite y no se vuelve a leer: {1}
+Ev.Careful = {0} está dañado o es lento: a partir de ahora un archivo cada vez, para que una zona mala retenga solo una lectura
+Ev.DiskDead = {0} dejó de responder. Sus archivos restantes no se tocan; vuelve a conectar el disco y pulsa «Reintentar los problemáticos».
+Ev.Held = Windows aún retiene lecturas de un disco que no respondió: {0}. Terminarán solas cuando el disco responda o se desconecte.
+Ev.ScanStalled = El disco no respondió mientras se listaban sus carpetas: {0}
+Rsn.Stalled = el disco no respondió durante {0} s; se omitió para copiar el resto
+Rsn.DiskDead = el disco dejó de responder
+Rsn.HashSkipped = contenido no comparado: el disco de origen está dañado y cada lectura de más lo desgasta
+Rsn.DamagedKept = no se borró del origen: en un disco dañado no se escribe nada
+Rep.DiskDead = Dejó de responder: {0}
+Rep.Held = Windows aún retiene lecturas del disco que no responde: {0}. Desconéctalo o espera: terminarán solas.
+Adv.Stall = Omitir un archivo en el que el disco no responde, segundos
+Adv.StallSub = un disco dañado puede retener una lectura durante minutos; el archivo va al informe y todo lo demás se copia

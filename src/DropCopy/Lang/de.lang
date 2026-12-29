@@ -280,3 +280,21 @@ Dur.S = {0} s
 Dur.MS = {0} min {1:00} s
 Dur.HM = {0} h {1:00} min
 Dur.DH = {0} T {1} h
+
+# ein Laufwerk, das nicht mehr antwortet
+Det.Stalled = Das Laufwerk antwortet seit {0} s nicht. Die Datei wird in {1} s übersprungen.
+Det.StalledNoFile = Das Laufwerk antwortet seit {0} s nicht.
+Det.WaitDisk = Warte, bis das Laufwerk seinen Lesevorgang zurückgibt: {0} s (höchstens noch {1} s). Bis dahin gibt Windows das angehaltene robocopy nicht frei.
+Ev.Stalled = Das Laufwerk hat {0} s nicht geantwortet; die Datei wird übersprungen und nicht erneut gelesen: {1}
+Ev.Careful = {0} ist beschädigt oder langsam: ab jetzt eine Datei nach der anderen, damit eine defekte Stelle nur einen Lesevorgang aufhält
+Ev.DiskDead = {0} antwortet nicht mehr. Seine übrigen Dateien bleiben unberührt; Laufwerk neu anschließen und „Problemdateien wiederholen“ drücken.
+Ev.Held = Windows hält noch Lesevorgänge eines Laufwerks, das nicht geantwortet hat: {0}. Sie enden von selbst, wenn das Laufwerk antwortet oder getrennt wird.
+Ev.ScanStalled = Das Laufwerk hat beim Auflisten der Ordner nicht geantwortet: {0}
+Rsn.Stalled = das Laufwerk hat {0} s nicht geantwortet; übersprungen, damit der Rest kopiert wird
+Rsn.DiskDead = das Laufwerk antwortet nicht mehr
+Rsn.HashSkipped = Inhalt nicht verglichen: das Quelllaufwerk ist beschädigt, und jeder zusätzliche Lesevorgang nutzt es ab
+Rsn.DamagedKept = nicht aus der Quelle gelöscht: auf ein beschädigtes Laufwerk wird nichts geschrieben
+Rep.DiskDead = Antwortet nicht mehr: {0}
+Rep.Held = Windows hält noch Lesevorgänge des stummen Laufwerks: {0}. Trenne es oder warte: sie enden von selbst.
+Adv.Stall = Datei überspringen, wenn das Laufwerk so lange nicht antwortet, Sekunden
+Adv.StallSub = ein beschädigtes Laufwerk kann einen Lesevorgang minutenlang halten; die Datei kommt in den Bericht, alles andere wird kopiert
