@@ -28,6 +28,17 @@ Interface languages: English, Українська, Español, Русский, De
 **only the checked** files → remove folders that became empty. Damaged, rescued, "read on re-reads" and unchecked files
 stay on the source. Right before deletion every file is compared with its copy once more.
 
+### Measured against Explorer
+100,000 files of 1-64 KB (3.1 GB) in 1,000 folders, C: to C: (NVMe), Xeon E5-2678 v3, 29.12.2026:
+
+| | time | first byte |
+|---|---|---|
+| Explorer (Shell copy, as drag and drop) | 10 min 39 s | |
+| DropCopy, default settings (8 threads) | 1 min 01 s / 1 min 05 s | after 0.4 s |
+
+Every file arrived, no errors. On a USB stick or SD card the stick itself is the limit and the gain is smaller.
+`tests\DropCopy.Tests.exe bench make DIR 100000` and `bench copy SRC DST` repeat it.
+
 ### A disk that stops answering
 A failing disk can hold a single read for minutes (the controller retries, the AHCI or USB bridge resets), and Windows
 cannot end a process until the driver gives that read back. DropCopy never waits on such a read:

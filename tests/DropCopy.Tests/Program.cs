@@ -17,6 +17,7 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "bench") return Bench(args);
         _root = Path.Combine(args.Length > 0 ? args[0] : Path.GetTempPath(), "dropcopy-tests-" + DateTime.Now.ToString("HHmmss"));
         Directory.CreateDirectory(_root);
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -418,6 +419,48 @@ internal static class Program
         Check(r.Files.Count(f => f.Status == FileStatus.Copied) == (dirs - 5) * perDir, $"the rest is copied ({r.Files.Count(f => f.Status == FileStatus.Copied)})");
         Check(p.TotalFiles == dirs * perDir && p.TotalBytes == (dirs - 5) * perDir * 200L, $"totals are exact once counted ({p.TotalFiles} files, {p.TotalBytes} bytes)");
         Check(Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).Count() == dirs * perDir, "all files are at the destination");
+    }
+
+    /// <summary>
+    /// bench make DIR N        : N files of 1-64 KB, 100 per folder
+    /// bench copy SRC DST      : the DropCopy engine with default settings, prints seconds
+    /// </summary>
+    private static int Bench(string[] a)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        if (a[1] == "make")
+        {
+            int n = int.Parse(a[3]); var rnd = new Random(7); var buf = new byte[64 << 10]; long total = 0;
+            var sw = Stopwatch.StartNew();
+            for (int i = 0; i < n; i++)
+            {
+                string dir = Path.Combine(a[2], "d" + (i / 100).ToString("0000"));
+                if (i % 100 == 0) Directory.CreateDirectory(dir);
+                int size = rnd.Next(1 << 10, 64 << 10); rnd.NextBytes(buf); total += size;
+                using (var fs = File.Create(Path.Combine(dir, "f" + i + ".bin"))) fs.Write(buf, 0, size);
+                if (i % 10000 == 9999) Console.WriteLine($"  made {i + 1:N0} files, {total / 1048576.0:0} MB, {sw.Elapsed.TotalSeconds:0} s");
+            }
+            Console.WriteLine($"DONE: {n:N0} files, {total / 1048576.0:0} MB");
+            return 0;
+        }
+        var p = new ProgressState();
+        var item = new SourceItem { Path = a[2], TargetName = Path.GetFileName(a[2].TrimEnd('\\')) };
+        var timer = Stopwatch.StartNew();
+        double firstByte = -1;
+        var t = new Thread(() =>
+        {
+            while (true)
+            {
+                if (firstByte < 0 && p.DoneBytes > 0) firstByte = timer.Elapsed.TotalSeconds;
+                if (p.Phase == Phase.Done) return;
+                Thread.Sleep(20);
+                if (timer.ElapsedMilliseconds % 5000 < 20) Console.WriteLine($"  {timer.Elapsed.TotalSeconds:0} s: {p.DoneBytes / 1048576.0:0} MB, counted {p.TotalFiles:N0}{(p.Counting ? "…" : "")}");
+            }
+        }) { IsBackground = true };
+        t.Start();
+        var r = new JobEngine(new JobOptions(), p, default, () => false).Run(new[] { item }, a[3]);
+        Console.WriteLine($"DONE: {timer.Elapsed.TotalSeconds:0.0} s, first byte after {firstByte:0.0} s, copied {r.Files.Count(f => f.Status == FileStatus.Copied):N0}, problems {r.Files.Count(f => f.Status == FileStatus.Failed):N0}, fatal {r.FatalError ?? "none"}");
+        return 0;
     }
 
     private static void Naming()
